@@ -11,7 +11,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 /*
  * Flywheel (turelaD + turelaS) with BATTERY-COMPENSATED speed control. Same class in calibration, teleop and auto.
  *
- *   power = (KS + KV * target) * 12 / batteryVolts  +  KP * (target - speed)
+ *   power = (KS + KV * target + KP * (target - speed)) * 12 / batteryVolts
  *
  * KS, KV, KP and SHOT_SPEED live in Calib (ROBOT CALIBRATION measures them).
  *
@@ -25,9 +25,9 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 @Config
 public class Flywheel {
     // ---- feed gating ----
-    public static double READY_BAND = 0.03;  // "at speed" = within +/-1 %
-    public static double SHOT_DIP = 0.025;   // below 97.5 % = ball left / not ready
-    public static double OVER_BAND = 0.02;   // above 102 % = too fast
+    public static double READY_BAND = 0.01;  // "at speed" = within +/-1 %
+    public static double SHOT_DIP = 0.01;    // below 99 % = ball left / not ready
+    public static double OVER_BAND = 0.01;   // above 101 % = too fast
     // After a spin-up (from under SPUN_DOWN of the target) the speed must hold READY_BAND this long before the
     // first ball: the encoders are on the motors, the wheel itself lags behind. Ball-to-ball recovery is not slowed.
     public static double SPINUP_HOLD_MS = 500;
@@ -105,7 +105,7 @@ public class Flywheel {
         } else {
             if (RAMP_TPS_PER_S > 0) cmd += Math.max(-RAMP_TPS_PER_S * dt, Math.min(RAMP_TPS_PER_S * dt, target - cmd));
             else cmd = target;
-            power = (Calib.KS + Calib.KV * cmd) * NOMINAL_V / volts + Calib.KP * (cmd - vel);
+            power = (Calib.KS + Calib.KV * cmd + Calib.KP * (cmd - vel)) * NOMINAL_V / volts;   // KP compensated too
             power = Math.max(Math.min(0, MIN_POWER), Math.min(1, power));
             if (V_CAP > 0) power = Math.min(power, V_CAP / volts);   // same push on every battery
             double lo = target * (1 - SHOT_DIP), hi = target * (1 + OVER_BAND);
@@ -156,7 +156,8 @@ public class Flywheel {
 
     /** Highest speed the battery can hold right now (keeps 10 % for KP). */
     public double maxSpeedNow() {
-        return (0.9 * volts / NOMINAL_V - Calib.KS) / Calib.KV;
+        double v = V_CAP > 0 ? Math.min(volts, V_CAP) : volts;      // the cap is the real limit on a full battery
+        return (0.9 * v / NOMINAL_V - Calib.KS) / Calib.KV;
     }
 
     // ---- old API, kept so older OpModes (teleopPerefectRed/Blue) still compile. Speed is fixed now. ----

@@ -22,6 +22,7 @@ import org.firstinspires.ftc.teamcode.Calib;
 import org.firstinspires.ftc.teamcode.CellVision;
 import org.firstinspires.ftc.teamcode.Flywheel;
 import org.firstinspires.ftc.teamcode.Power;
+import org.firstinspires.ftc.teamcode.ShotTable;
 
 import java.util.List;
 
@@ -31,7 +32,7 @@ import java.util.List;
  *      (camera aim with tags, hold without). Clears itself when they agree again (or SHARE).
  *   2. TURRET STUCK: high power but the pot does not move -> turret off for 1 s, then tries again.
  *   3. ODOMETRY BAD: Pinpoint fault, or pose frozen while driving -> no odometry aim (hold without tags).
- * TELEOP AUTO-AIM BLUE (copy of the RED file: a fix goes in BOTH). One fixed flywheel speed (Calib.SHOT_SPEED). The turret aims by itself or holds a fixed spot.
+ * TELEOP AUTO-AIM BLUE (copy of the RED file: a fix goes in BOTH). Flywheel speed from the distance table (ShotTable, SHOT MAP CALIB); Calib.SHOT_SPEED if no table / no CELL yet. The turret aims by itself or holds a fixed spot.
  *
  * DRIVER (PS5):
  *   Left stick Y + right stick X   drive (battery limiter: Power)
@@ -119,6 +120,8 @@ public class TeleopSafeBlue extends OpMode {
     private double camHead, camPan;       // robot heading (rad) and turret angle (deg) when that frame was taken
     private boolean camPanOk;             // pot was good when that frame was taken
     private String aimSrc = "";
+    private String speedSrc = "";       // where the flywheel speed comes from (screen)
+    public static double SPEED_DEADBAND = 10;   // ticks/s: ignore smaller table changes (no hunting while driving)
     // safety guards
     private boolean frozen = false;               // R1: turret frozen in place
     private boolean potSuspect = false, haveRef = false, odoBad = false, odoFault = false;
@@ -161,6 +164,7 @@ public class TeleopSafeBlue extends OpMode {
             hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
         }
         Calib.load();
+        ShotTable.load();                    // distance -> speed (SHOT MAP CALIB)
         stanga = hardwareMap.dcMotor.get("stanga");
         dreapta = hardwareMap.dcMotor.get("dreapta");
         dreapta.setDirection(DcMotorSimple.Direction.REVERSE);
@@ -202,7 +206,7 @@ public class TeleopSafeBlue extends OpMode {
         double volts = power.read();
         telemetry.addData("ALLIANCE", red ? "RED" : "BLUE");
         telemetry.addData("Calibration", Calib.fromFile ? "loaded" : "DEFAULTS - run ROBOT CALIBRATION");
-        telemetry.addData("Shot speed", "%.0f", Calib.SHOT_SPEED);
+        telemetry.addData("Shot speed", ShotTable.size() >= 2 ? ShotTable.size() + " table points" : String.format("%.0f fixed - run SHOT MAP CALIB", Calib.SHOT_SPEED));
         telemetry.addData("Battery", "%.2f V%s", volts, volts < 12.3 ? "  <- CHANGE IT" : "");
         telemetry.update();
     }
@@ -337,7 +341,11 @@ public class TeleopSafeBlue extends OpMode {
         if (hold) fw.setOn(true);
         if (fw.isOn() && !flyWasOn && fw.getVelocity() < 100) power.learnFromFlywheelStart();   // battery check
         flyWasOn = fw.isOn();
-        fw.setTarget(Calib.SHOT_SPEED);
+        // speed from the distance table; dist = turret pivot -> CELL centre (cm), the same number SHOT MAP CALIB saves
+        double wantSpeed = haveAim && ShotTable.size() >= 2 ? ShotTable.speedFor(dist) : Double.NaN;
+        if (Double.isNaN(wantSpeed)) { wantSpeed = Calib.SHOT_SPEED; speedSrc = ShotTable.size() < 2 ? "FIXED (no table)" : "FIXED (no CELL yet)"; }
+        else speedSrc = String.format("TABLE @ %.0f cm%s", dist, ShotTable.inRange(dist) ? "" : "  OUT OF TABLE");
+        if (Math.abs(wantSpeed - fw.getTarget()) > SPEED_DEADBAND) fw.setTarget(wantSpeed);
         fw.update(volts);
 
         // ---------- shoot decision ----------
@@ -371,7 +379,7 @@ public class TeleopSafeBlue extends OpMode {
         telemetry.addData("TURRET (touchpad)", fixed ? "FIXED " + fixedName : (haveAim ? "AIM" : "AIM - scanning"));
         telemetry.addData("AUTO-FIRE (Triangle)", autoFire ? (fixed ? "ON (only in AIM)" : "ON") : "OFF - hold R2");
         telemetry.addData("SHOOT", gamepad1.left_trigger > 0.5 ? "L2 DEAD MAN: stagiu ON (no checks)" : hold ? (feed ? "R2: FIRING" : "R2: waiting for " + (fw.isAtSpeed() ? "turret" : "speed")) : why);
-        telemetry.addData("Speed", "%.0f / %.0f", fw.getVelocity(), fw.getTarget());
+        telemetry.addData("Speed", "%.0f / %.0f   %s", fw.getVelocity(), fw.getTarget(), speedSrc);
         telemetry.addData("Tags / dist (cam)", "%d / %.0f cm (%.0f)", tags, dist, camDist);
         telemetry.addData("Turret aim", frozen ? "FROZEN (R1 to unfreeze)" : aimSrc);
         String safe = (potSuspect ? "POT SUSPECT (slipped)  " : "")
