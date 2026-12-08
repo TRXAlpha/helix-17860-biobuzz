@@ -11,7 +11,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 /*
  * Flywheel (turelaD + turelaS) with BATTERY-COMPENSATED speed control. Same class in calibration, teleop and auto.
  *
- *   power = (KS + KV * target + KP * (target - speed)) * 12 / batteryVolts
+ *   power = (KS + KV * target + KP * (target - speed) + integral) * 12 / batteryVolts
  *
  * KS, KV, KP and SHOT_SPEED live in Calib (ROBOT CALIBRATION measures them).
  *
@@ -43,12 +43,17 @@ public class Flywheel {
     // Anti-overshoot (tune live on the Dashboard with FLYWHEEL TUNE):
     public static double RAMP_TPS_PER_S = 0;   // > 0: the target rises this fast (ticks/s per s) instead of jumping
     public static double MIN_POWER = 0;        // < 0 (e.g. -0.2): the motors may BRAKE when the wheel is too fast
+    // Integral: removes the last steady speed error (feedforward never exact). Needed with the +/-1 % ready band.
+    public static double KI = 0.001;           // power (12 V units) per (ticks/s x s). 0 = off
+    public static double I_ZONE = 0.03;        // integrate only within +/-3 % of the target (not during spin-up / ball dips)
+    public static double I_MAX = 0.10;         // integral never adds more than +/-0.10 power (12 V units)
 
     public static final double NOMINAL_V = 12.0;
 
     private final DcMotorEx d, s;
     private final VoltageSensor battery;
     private double target = 0, vel = 0, volts = NOMINAL_V, power = 0, cmd = 0;   // cmd = ramped target
+    private double iTerm = 0, iTarget = -1;      // integral (12 V power units), the target it was built for
     private final ElapsedTime rampTimer = new ElapsedTime();
     private long lastVoltNs = 0;                 // own battery read: every 100 ms (slow read)
     private boolean on = false, atSpeed = false, spunUp = false;
@@ -100,14 +105,23 @@ public class Flywheel {
         if (!on || target <= 0) {
             cmd = vel;                                                    // ramp starts from the real speed
             power = 0;
+            iTerm = 0;
             atSpeed = false;
             spunUp = false;
         } else {
             if (RAMP_TPS_PER_S > 0) cmd += Math.max(-RAMP_TPS_PER_S * dt, Math.min(RAMP_TPS_PER_S * dt, target - cmd));
             else cmd = target;
-            power = (Calib.KS + Calib.KV * cmd + Calib.KP * (cmd - vel)) * NOMINAL_V / volts;   // KP compensated too
-            power = Math.max(Math.min(0, MIN_POWER), Math.min(1, power));
+            double e = cmd - vel;
+            if (Math.abs(target - iTarget) > 0.02 * Math.max(1, target)) { iTerm = 0; iTarget = target; }   // new speed: fresh integral
+            double raw = (Calib.KS + Calib.KV * cmd + Calib.KP * e + iTerm) * NOMINAL_V / volts;   // all 12 V units
+            power = Math.max(Math.min(0, MIN_POWER), Math.min(1, raw));
             if (V_CAP > 0) power = Math.min(power, V_CAP / volts);   // same push on every battery
+            // anti-windup: integrate only near the target, at the final target, and not while pushing into a limit
+            boolean limited = (power < raw && e > 0) || (power > raw && e < 0);
+            if (KI > 0 && cmd == target && Math.abs(e) <= I_ZONE * target && !limited) {
+                iTerm += KI * e * dt;
+                iTerm = Math.max(-I_MAX, Math.min(I_MAX, iTerm));
+            }
             double lo = target * (1 - SHOT_DIP), hi = target * (1 + OVER_BAND);
             boolean inBand = Math.abs(vel - target) <= target * READY_BAND;
             if (inBand && !inBandBefore) inBandTimer.reset();
@@ -150,6 +164,7 @@ public class Flywheel {
     public double getVolts() { return volts; }
     public double getPower() { return power; }
     public double getRampedTarget() { return cmd; }
+    public double getITerm() { return iTerm; }
     public boolean isAtSpeed() { return atSpeed; }
     public DcMotorEx motorD() { return d; }
     public DcMotorEx motorS() { return s; }

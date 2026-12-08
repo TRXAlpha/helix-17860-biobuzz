@@ -21,6 +21,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit
 import org.firstinspires.ftc.teamcode.Calib;
 import org.firstinspires.ftc.teamcode.CellVision;
 import org.firstinspires.ftc.teamcode.Flywheel;
+import org.firstinspires.ftc.teamcode.PinpointGuard;
 import org.firstinspires.ftc.teamcode.Power;
 import org.firstinspires.ftc.teamcode.ShotTable;
 
@@ -100,6 +101,7 @@ public class TeleopSafeBlue extends OpMode {
     private AnalogInput pot;
     private Limelight3A ll;
     private GoBildaPinpointDriver odo;
+    private PinpointGuard guard;          // survives Pinpoint glitches / reboots (restores the last good pose)
     private Flywheel fw;
     private Power power;
     private final boolean red = false;       // alliance of this file
@@ -185,11 +187,8 @@ public class TeleopSafeBlue extends OpMode {
         ll.start();
 
         odo = hardwareMap.get(GoBildaPinpointDriver.class, "pinpoint");
-        odo.setOffsets(-44.3, -6.6, DistanceUnit.MM);
-        odo.setEncoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
-        odo.setEncoderDirections(GoBildaPinpointDriver.EncoderDirection.REVERSED,
-                GoBildaPinpointDriver.EncoderDirection.FORWARD);
-        odo.resetPosAndIMU();                // pose = 0,0,0 at INIT (keep the robot still)
+        guard = new PinpointGuard(odo, -44.3, -6.6);   // same offsets / pods / directions as before
+        guard.resetToZero();                 // pose = 0,0,0 at INIT (keep the robot still)
 
         fw = new Flywheel(hardwareMap);      // nothing moves in INIT
         power = new Power(hardwareMap);
@@ -240,17 +239,12 @@ public class TeleopSafeBlue extends OpMode {
         dreapta.setPower(d[1]);
 
         // ---------- sensors ----------
-        odo.update();
-        Pose2D pose = odo.getPosition();
-        double x = pose.getX(DistanceUnit.MM), y = pose.getY(DistanceUnit.MM);
-        double head = pose.getHeading(AngleUnit.RADIANS);
-        double omega = odo.getHeadingVelocity(UnnormalizedAngleUnit.RADIANS);
-        GoBildaPinpointDriver.DeviceStatus st = odo.getDeviceStatus();
-        odoFault = st == GoBildaPinpointDriver.DeviceStatus.FAULT_X_POD_NOT_DETECTED
-                || st == GoBildaPinpointDriver.DeviceStatus.FAULT_Y_POD_NOT_DETECTED
-                || st == GoBildaPinpointDriver.DeviceStatus.FAULT_NO_PODS_DETECTED
-                || st == GoBildaPinpointDriver.DeviceStatus.FAULT_IMU_RUNAWAY
-                || st == GoBildaPinpointDriver.DeviceStatus.FAULT_BAD_READ;
+        boolean odoGood = guard.update();                       // glitch / reboot -> last good pose, restored
+        double x = guard.x(), y = guard.y();
+        double head = guard.heading();
+        double omega = guard.omega();
+        odoFault = guard.isPodFault() || guard.isRestoring();    // single bad loops are already covered (last good pose)
+        if (!odoGood) omega = 0;
         boolean driving = Math.abs(d[0]) > 0.3 || Math.abs(d[1]) > 0.3;
         if (!driving) frozenSince = -1;
         else if (frozenSince < 0 || Math.hypot(x - fzX, y - fzY) > 20 || Math.abs(AngleUnit.normalizeRadians(head - fzH)) > 0.035) {
@@ -384,10 +378,12 @@ public class TeleopSafeBlue extends OpMode {
         telemetry.addData("Turret aim", frozen ? "FROZEN (R1 to unfreeze)" : aimSrc);
         String safe = (potSuspect ? "POT SUSPECT (slipped)  " : "")
                 + (clock.milliseconds() < stuckUntil ? "TURRET STUCK - resting  " : "")
-                + (odoBad ? (odoFault ? "ODOMETRY FAULT  " : "ODOMETRY FROZEN  ") : "");
+                + (odoBad ? (odoFault ? "ODOMETRY " + guard.state() + "  " : "ODOMETRY FROZEN  ") : "");
         telemetry.addData("SAFETY", "%s(stuck %d times)", safe.isEmpty() ? "all OK " : safe, stalls);
         telemetry.addData("Turret", "%.1f -> %.1f deg, error %.1f%s", deg, target, err, potOk ? "" : "  POT BAD");
         telemetry.addData("Pot glitches / resyncs", "%d / %d", glitches, resyncs);
+        telemetry.addData("Pinpoint reboots / bad loops / jumps", "%d / %d / %d  (%s)", guard.reboots(), guard.badReads(),
+                guard.jumps(), guard.state());
         telemetry.addData("Battery / R / drive cut", "%.2f V / %.0f mOhm / %.0f %%%s", volts, power.ohms() * 1000,
                 power.cut() * 100, volts < Power.V_FLOOR ? "  LOW" : "");
         telemetry.addData("Odometry x / y / heading", "%.0f / %.0f mm / %.0f deg", x, y, Math.toDegrees(head));

@@ -79,6 +79,7 @@ public class FlywheelTune extends OpMode {
         telemetry.addData("Battery", "%.2f V", fw.getVolts());
         telemetry.addData("KP / KS / KV", "%.4f / %.3f / %.6f", Calib.KP, Calib.KS, Calib.KV);
         telemetry.addData("V_CAP / RAMP / MIN_POWER", "%.1f / %.0f / %.2f", Flywheel.V_CAP, Flywheel.RAMP_TPS_PER_S, Flywheel.MIN_POWER);
+        telemetry.addData("KI / integral now", "%.4f / %.3f", Flywheel.KI, fw.getITerm());
         telemetry.update();
     }
 
