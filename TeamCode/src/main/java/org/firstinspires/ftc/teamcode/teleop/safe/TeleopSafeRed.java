@@ -21,7 +21,9 @@ import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit
 import org.firstinspires.ftc.teamcode.Calib;
 import org.firstinspires.ftc.teamcode.CellVision;
 import org.firstinspires.ftc.teamcode.Flywheel;
+import org.firstinspires.ftc.teamcode.PinpointGuard;
 import org.firstinspires.ftc.teamcode.Power;
+import org.firstinspires.ftc.teamcode.ShotTable;
 
 import java.util.List;
 
@@ -31,7 +33,7 @@ import java.util.List;
  *      (camera aim with tags, hold without). Clears itself when they agree again (or SHARE).
  *   2. TURRET STUCK: high power but the pot does not move -> turret off for 1 s, then tries again.
  *   3. ODOMETRY BAD: Pinpoint fault, or pose frozen while driving -> no odometry aim (hold without tags).
- * TELEOP AUTO-AIM RED (copy of the BLUE file: a fix goes in BOTH). One fixed flywheel speed (Calib.SHOT_SPEED). The turret aims by itself or holds a fixed spot.
+ * TELEOP AUTO-AIM RED (copy of the BLUE file: a fix goes in BOTH). Flywheel speed from the distance table (ShotTable, SHOT MAP CALIB); Calib.SHOT_SPEED if no table / no CELL yet. The turret aims by itself or holds a fixed spot.
  *
  * DRIVER (PS5):
  *   Left stick Y + right stick X   drive (battery limiter: Power)
@@ -59,46 +61,49 @@ import java.util.List;
 public class TeleopSafeRed extends OpMode {
 
     // ---------- vision ----------
-    public static int PIPELINE = 2;
-    public static double SCAN_DEG_S = 60;        // turret sweep speed while looking for the first tags
-    public static double LOST_MS = 300;          // tags count as "seen" for this long after the last frame
-    public static double CENTER_ALPHA = 0.5;     // CELL point smoothing (1 = none)
-    public static double JUMP_MM = 400;          // new point this far away = replace, do not smooth
-
-    // ---------- turret control ----------
-    public static boolean MOTOR_REVERSED = false;
-    public static double MAX_POWER = 1, kP = 0.006, kD = 0.0002, kS = 0.2, kV = 0.0015;
-    public static double TOLERANCE_DEG = 1.5, FILTER_ALPHA = 0.4;
-    // friction: if the turret should move but moves slower than STICK_DEG_S, extra power grows by BOOST_RATE/s
-    public static double STICK_DEG_S = 5, BOOST_RATE = 0.6, BOOST_MAX = 0.5;
-    public static double CAM_ONLY_MAX_POWER = 0.35;  // turret power cap when aiming on the camera with a BAD pot (no limits known)
-    public static double CAM_PULSE_POWER = 0.35;     // bad pot: push, stop, look at a NEW camera frame, push again
-    public static double CAM_MS_PER_DEG_START = 5;
-    public static double CAM_COAST_MS = 100;         // bad pot: the turret still coasts this long after a push (no shot on it)
-    public static double POT_GOOD_MS = 500;          // pot counts as good again only after this long without a bad reading   // first guess of push time per degree (learned while it runs)
-    // ---------- safety guards ----------
-    public static double SLIP_DEG = 6;            // camera vs pot+odometry disagree more than this ...
-    public static int SLIP_FRAMES = 8;            // ... in this many good frames in a row -> pot SUSPECT
-    public static int SLIP_CLEAR_FRAMES = 20;     // agrees again this many frames in a row -> pot OK again
-    public static double SLIP_MAX_RATE = 40;      // deg/s: turret or robot turning faster -> no slip check
-    public static double STALL_POWER = 0.5;       // turret power at least this ...
-    public static double STALL_MS = 500;          // ... this long while the pot does not move -> STUCK
-    public static double STALL_MIN_V = 0.01;      // "moved" = pot changed at least this much
-    public static double STALL_REST_MS = 1000;    // STUCK: turret off this long, then it tries again
-    public static double ODO_FROZEN_MS = 1000;    // driving with a frozen pose this long -> odometry BAD
-    public static double GLITCH_V = 0.4;          // pot jump bigger than this in 1 loop = bad reading (try 0.3-0.4)
-    public static int GLITCH_LOOPS = 3;           // ignore up to this many loops, then accept the new value
-
-    // ---------- shooting ----------
+    public static double AIM_SETTLE_MS = 100;
     public static double AIM_TOL_DEG = 3;
-    public static double AIM_SETTLE_MS = 100;    // must stay on target this long before a shot
+    public static boolean AUTO_FIRE_AT_START = false;
+    public static double BOOST_MAX = 0.5;
+    public static double BOOST_RATE = 0.6;
+    public static double CAM_COAST_MS = 100;
+    public static double CAM_MS_PER_DEG_START = 5;
+    public static double CAM_ONLY_MAX_POWER = 0.35;
+    public static double CAM_PULSE_POWER = 0.35;
+    public static double CENTER_ALPHA = 0.5;
+    public static double FILTER_ALPHA = 0.4;
     public static int FIRE_MIN_TAGS = 2;
-    public static boolean AUTO_FIRE_AT_START = false;   // Triangle toggles it during the match
+    public static int GLITCH_LOOPS = 1;
+    public static double GLITCH_V = 0.8;
+    public static double JUMP_MM = 200;
+    public static double LOST_MS = 300;
+    public static double MAX_POWER = 1;
+    public static boolean MOTOR_REVERSED = false;
+    public static double ODO_FROZEN_MS = 1000;
+    public static int PIPELINE = 2;
+    public static double POT_GOOD_MS = 200;
+    public static double SCAN_DEG_S = 60;
+    public static int SLIP_CLEAR_FRAMES = 20;
+    public static double SLIP_DEG = 40;
+    public static int SLIP_FRAMES = 8;
+    public static double SLIP_MAX_RATE = 40;
+    public static double SPEED_DEADBAND = 10;
+    public static double STALL_MIN_V = 0.01;
+    public static double STALL_MS = 500;
+    public static double STALL_POWER = 0.5;
+    public static double STALL_REST_MS = 1000;
+    public static double STICK_DEG_S = 5;
+    public static double TOLERANCE_DEG = 1.5;
+    public static double kD = 0.0002;
+    public static double kP = 0.006;
+    public static double kS = 0.2;
+    public static double kV = 0.0015;
 
     private DcMotor stanga, dreapta, turret, intake, stagiu;
     private AnalogInput pot;
     private Limelight3A ll;
     private GoBildaPinpointDriver odo;
+    private PinpointGuard guard;          // survives Pinpoint glitches / reboots (restores the last good pose)
     private Flywheel fw;
     private Power power;
     private final boolean red = true;       // alliance of this file
@@ -119,6 +124,7 @@ public class TeleopSafeRed extends OpMode {
     private double camHead, camPan;       // robot heading (rad) and turret angle (deg) when that frame was taken
     private boolean camPanOk;             // pot was good when that frame was taken
     private String aimSrc = "";
+    private String speedSrc = "";       // where the flywheel speed comes from (screen)
     // safety guards
     private boolean frozen = false;               // R1: turret frozen in place
     private boolean potSuspect = false, haveRef = false, odoBad = false, odoFault = false;
@@ -161,6 +167,7 @@ public class TeleopSafeRed extends OpMode {
             hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
         }
         Calib.load();
+        ShotTable.load();                    // distance -> speed (SHOT MAP CALIB)
         stanga = hardwareMap.dcMotor.get("stanga");
         dreapta = hardwareMap.dcMotor.get("dreapta");
         dreapta.setDirection(DcMotorSimple.Direction.REVERSE);
@@ -181,11 +188,8 @@ public class TeleopSafeRed extends OpMode {
         ll.start();
 
         odo = hardwareMap.get(GoBildaPinpointDriver.class, "pinpoint");
-        odo.setOffsets(-44.3, -6.6, DistanceUnit.MM);
-        odo.setEncoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
-        odo.setEncoderDirections(GoBildaPinpointDriver.EncoderDirection.REVERSED,
-                GoBildaPinpointDriver.EncoderDirection.FORWARD);
-        odo.resetPosAndIMU();                // pose = 0,0,0 at INIT (keep the robot still)
+        guard = new PinpointGuard(odo, -44.3, -6.6);   // same offsets / pods / directions as before
+        guard.resetToZero();                 // pose = 0,0,0 at INIT (keep the robot still)
 
         fw = new Flywheel(hardwareMap);      // nothing moves in INIT
         power = new Power(hardwareMap);
@@ -202,7 +206,7 @@ public class TeleopSafeRed extends OpMode {
         double volts = power.read();
         telemetry.addData("ALLIANCE", red ? "RED" : "BLUE");
         telemetry.addData("Calibration", Calib.fromFile ? "loaded" : "DEFAULTS - run ROBOT CALIBRATION");
-        telemetry.addData("Shot speed", "%.0f", Calib.SHOT_SPEED);
+        telemetry.addData("Shot speed", ShotTable.size() >= 2 ? ShotTable.size() + " table points" : String.format("%.0f fixed - run SHOT MAP CALIB", Calib.SHOT_SPEED));
         telemetry.addData("Battery", "%.2f V%s", volts, volts < 12.3 ? "  <- CHANGE IT" : "");
         telemetry.update();
     }
@@ -236,17 +240,12 @@ public class TeleopSafeRed extends OpMode {
         dreapta.setPower(d[1]);
 
         // ---------- sensors ----------
-        odo.update();
-        Pose2D pose = odo.getPosition();
-        double x = pose.getX(DistanceUnit.MM), y = pose.getY(DistanceUnit.MM);
-        double head = pose.getHeading(AngleUnit.RADIANS);
-        double omega = odo.getHeadingVelocity(UnnormalizedAngleUnit.RADIANS);
-        GoBildaPinpointDriver.DeviceStatus st = odo.getDeviceStatus();
-        odoFault = st == GoBildaPinpointDriver.DeviceStatus.FAULT_X_POD_NOT_DETECTED
-                || st == GoBildaPinpointDriver.DeviceStatus.FAULT_Y_POD_NOT_DETECTED
-                || st == GoBildaPinpointDriver.DeviceStatus.FAULT_NO_PODS_DETECTED
-                || st == GoBildaPinpointDriver.DeviceStatus.FAULT_IMU_RUNAWAY
-                || st == GoBildaPinpointDriver.DeviceStatus.FAULT_BAD_READ;
+        boolean odoGood = guard.update();                       // glitch / reboot -> last good pose, restored
+        double x = guard.x(), y = guard.y();
+        double head = guard.heading();
+        double omega = guard.omega();
+        odoFault = guard.isPodFault() || guard.isRestoring();    // single bad loops are already covered (last good pose)
+        if (!odoGood) omega = 0;
         boolean driving = Math.abs(d[0]) > 0.3 || Math.abs(d[1]) > 0.3;
         if (!driving) frozenSince = -1;
         else if (frozenSince < 0 || Math.hypot(x - fzX, y - fzY) > 20 || Math.abs(AngleUnit.normalizeRadians(head - fzH)) > 0.035) {
@@ -337,7 +336,11 @@ public class TeleopSafeRed extends OpMode {
         if (hold) fw.setOn(true);
         if (fw.isOn() && !flyWasOn && fw.getVelocity() < 100) power.learnFromFlywheelStart();   // battery check
         flyWasOn = fw.isOn();
-        fw.setTarget(Calib.SHOT_SPEED);
+        // speed from the distance table; dist = turret pivot -> CELL centre (cm), the same number SHOT MAP CALIB saves
+        double wantSpeed = haveAim && ShotTable.size() >= 2 ? ShotTable.speedFor(dist) : Double.NaN;
+        if (Double.isNaN(wantSpeed)) { wantSpeed = Calib.SHOT_SPEED; speedSrc = ShotTable.size() < 2 ? "FIXED (no table)" : "FIXED (no CELL yet)"; }
+        else speedSrc = String.format("TABLE @ %.0f cm%s", dist, ShotTable.inRange(dist) ? "" : "  OUT OF TABLE");
+        if (Math.abs(wantSpeed - fw.getTarget()) > SPEED_DEADBAND) fw.setTarget(wantSpeed);
         fw.update(volts);
 
         // ---------- shoot decision ----------
@@ -371,15 +374,17 @@ public class TeleopSafeRed extends OpMode {
         telemetry.addData("TURRET (touchpad)", fixed ? "FIXED " + fixedName : (haveAim ? "AIM" : "AIM - scanning"));
         telemetry.addData("AUTO-FIRE (Triangle)", autoFire ? (fixed ? "ON (only in AIM)" : "ON") : "OFF - hold R2");
         telemetry.addData("SHOOT", gamepad1.left_trigger > 0.5 ? "L2 DEAD MAN: stagiu ON (no checks)" : hold ? (feed ? "R2: FIRING" : "R2: waiting for " + (fw.isAtSpeed() ? "turret" : "speed")) : why);
-        telemetry.addData("Speed", "%.0f / %.0f", fw.getVelocity(), fw.getTarget());
+        telemetry.addData("Speed", "%.0f / %.0f   %s", fw.getVelocity(), fw.getTarget(), speedSrc);
         telemetry.addData("Tags / dist (cam)", "%d / %.0f cm (%.0f)", tags, dist, camDist);
         telemetry.addData("Turret aim", frozen ? "FROZEN (R1 to unfreeze)" : aimSrc);
         String safe = (potSuspect ? "POT SUSPECT (slipped)  " : "")
                 + (clock.milliseconds() < stuckUntil ? "TURRET STUCK - resting  " : "")
-                + (odoBad ? (odoFault ? "ODOMETRY FAULT  " : "ODOMETRY FROZEN  ") : "");
+                + (odoBad ? (odoFault ? "ODOMETRY " + guard.state() + "  " : "ODOMETRY FROZEN  ") : "");
         telemetry.addData("SAFETY", "%s(stuck %d times)", safe.isEmpty() ? "all OK " : safe, stalls);
         telemetry.addData("Turret", "%.1f -> %.1f deg, error %.1f%s", deg, target, err, potOk ? "" : "  POT BAD");
         telemetry.addData("Pot glitches / resyncs", "%d / %d", glitches, resyncs);
+        telemetry.addData("Pinpoint reboots / bad loops / jumps", "%d / %d / %d  (%s)", guard.reboots(), guard.badReads(),
+                guard.jumps(), guard.state());
         telemetry.addData("Battery / R / drive cut", "%.2f V / %.0f mOhm / %.0f %%%s", volts, power.ohms() * 1000,
                 power.cut() * 100, volts < Power.V_FLOOR ? "  LOW" : "");
         telemetry.addData("Odometry x / y / heading", "%.0f / %.0f mm / %.0f deg", x, y, Math.toDegrees(head));
