@@ -111,9 +111,6 @@ public class AutoTrasParcareSC extends LinearOpMode {
         waitForStart();
 
 
-
-
-
         if (isStopRequested()) return;
 
         // Reset pozitie: 0,0 si heading 0 la start
@@ -174,6 +171,7 @@ public class AutoTrasParcareSC extends LinearOpMode {
      * Merge pe axa X pana la pozitia tinta (mm), mentinand heading-ul.
      * Returneaza pozitia X finala raportata de Pinpoint.
      */
+    //incepe calibrarea practic
     private double driveTo(double targetXmm, double targetHeading, String eticheta) {
         ElapsedTime timeout = new ElapsedTime();
         ElapsedTime stabil = new ElapsedTime();
@@ -247,4 +245,6 @@ public class AutoTrasParcareSC extends LinearOpMode {
         return a;
     }
 }
+
+
 //left/right motoarele, stanga dreapta directia

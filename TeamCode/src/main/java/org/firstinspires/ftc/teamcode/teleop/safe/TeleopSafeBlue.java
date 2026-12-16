@@ -60,42 +60,43 @@ import java.util.List;
 @TeleOp(name = "TELEOP SAFE BLUE", group = "turela")
 public class TeleopSafeBlue extends OpMode {
 
-    // ---------- vision ----------
-    public static int PIPELINE = 2;
-    public static double SCAN_DEG_S = 60;        // turret sweep speed while looking for the first tags
-    public static double LOST_MS = 300;          // tags count as "seen" for this long after the last frame
-    public static double CENTER_ALPHA = 0.5;     // CELL point smoothing (1 = none)
-    public static double JUMP_MM = 400;          // new point this far away = replace, do not smooth
-
-    // ---------- turret control ----------
-    public static boolean MOTOR_REVERSED = false;
-    public static double MAX_POWER = 1, kP = 0.006, kD = 0.0002, kS = 0.2, kV = 0.0015;
-    public static double TOLERANCE_DEG = 1.5, FILTER_ALPHA = 0.4;
-    // friction: if the turret should move but moves slower than STICK_DEG_S, extra power grows by BOOST_RATE/s
-    public static double STICK_DEG_S = 5, BOOST_RATE = 0.6, BOOST_MAX = 0.5;
-    public static double CAM_ONLY_MAX_POWER = 0.35;  // turret power cap when aiming on the camera with a BAD pot (no limits known)
-    public static double CAM_PULSE_POWER = 0.35;     // bad pot: push, stop, look at a NEW camera frame, push again
-    public static double CAM_MS_PER_DEG_START = 5;
-    public static double CAM_COAST_MS = 100;         // bad pot: the turret still coasts this long after a push (no shot on it)
-    public static double POT_GOOD_MS = 500;          // pot counts as good again only after this long without a bad reading   // first guess of push time per degree (learned while it runs)
-    // ---------- safety guards ----------
-    public static double SLIP_DEG = 6;            // camera vs pot+odometry disagree more than this ...
-    public static int SLIP_FRAMES = 8;            // ... in this many good frames in a row -> pot SUSPECT
-    public static int SLIP_CLEAR_FRAMES = 20;     // agrees again this many frames in a row -> pot OK again
-    public static double SLIP_MAX_RATE = 40;      // deg/s: turret or robot turning faster -> no slip check
-    public static double STALL_POWER = 0.5;       // turret power at least this ...
-    public static double STALL_MS = 500;          // ... this long while the pot does not move -> STUCK
-    public static double STALL_MIN_V = 0.01;      // "moved" = pot changed at least this much
-    public static double STALL_REST_MS = 1000;    // STUCK: turret off this long, then it tries again
-    public static double ODO_FROZEN_MS = 1000;    // driving with a frozen pose this long -> odometry BAD
-    public static double GLITCH_V = 0.4;          // pot jump bigger than this in 1 loop = bad reading (try 0.3-0.4)
-    public static int GLITCH_LOOPS = 3;           // ignore up to this many loops, then accept the new value
-
-    // ---------- shooting ----------
+    public static double AIM_SETTLE_MS = 100;
     public static double AIM_TOL_DEG = 3;
-    public static double AIM_SETTLE_MS = 100;    // must stay on target this long before a shot
+    public static boolean AUTO_FIRE_AT_START = false;
+    public static double BOOST_MAX = 0.5;
+    public static double BOOST_RATE = 0.6;
+    public static double CAM_COAST_MS = 100;
+    public static double CAM_MS_PER_DEG_START = 5;
+    public static double CAM_ONLY_MAX_POWER = 0.35;
+    public static double CAM_PULSE_POWER = 0.35;
+    public static double CENTER_ALPHA = 0.5;
+    public static double FILTER_ALPHA = 0.4;
     public static int FIRE_MIN_TAGS = 2;
-    public static boolean AUTO_FIRE_AT_START = false;   // Triangle toggles it during the match
+    public static int GLITCH_LOOPS = 1;
+    public static double GLITCH_V = 0.8;
+    public static double JUMP_MM = 200;
+    public static double LOST_MS = 300;
+    public static double MAX_POWER = 1;
+    public static boolean MOTOR_REVERSED = false;
+    public static double ODO_FROZEN_MS = 1000;
+    public static int PIPELINE = 2;
+    public static double POT_GOOD_MS = 200;
+    public static double SCAN_DEG_S = 60;
+    public static int SLIP_CLEAR_FRAMES = 20;
+    public static double SLIP_DEG = 40;
+    public static int SLIP_FRAMES = 8;
+    public static double SLIP_MAX_RATE = 40;
+    public static double SPEED_DEADBAND = 10;
+    public static double STALL_MIN_V = 0.01;
+    public static double STALL_MS = 500;
+    public static double STALL_POWER = 0.5;
+    public static double STALL_REST_MS = 1000;
+    public static double STICK_DEG_S = 5;
+    public static double TOLERANCE_DEG = 1.5;
+    public static double kD = 0.0002;
+    public static double kP = 0.006;
+    public static double kS = 0.2;
+    public static double kV = 0.0015;
 
     private DcMotor stanga, dreapta, turret, intake, stagiu;
     private AnalogInput pot;
@@ -123,7 +124,6 @@ public class TeleopSafeBlue extends OpMode {
     private boolean camPanOk;             // pot was good when that frame was taken
     private String aimSrc = "";
     private String speedSrc = "";       // where the flywheel speed comes from (screen)
-    public static double SPEED_DEADBAND = 10;   // ticks/s: ignore smaller table changes (no hunting while driving)
     // safety guards
     private boolean frozen = false;               // R1: turret frozen in place
     private boolean potSuspect = false, haveRef = false, odoBad = false, odoFault = false;

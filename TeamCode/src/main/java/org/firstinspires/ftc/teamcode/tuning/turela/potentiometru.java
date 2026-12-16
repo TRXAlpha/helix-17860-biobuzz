@@ -8,7 +8,7 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 
 //@TeleOp(name = "tuning potentiometru", group = "tuning")
 //@Config
-public class potentiometru extends OpMode {
+public class   potentiometru extends OpMode {
     AnalogInput potTurela;
     @Override
     public void init() {
