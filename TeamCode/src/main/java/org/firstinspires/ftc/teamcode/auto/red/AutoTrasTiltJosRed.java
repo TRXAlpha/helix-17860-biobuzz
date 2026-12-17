@@ -13,7 +13,7 @@ import org.firstinspires.ftc.teamcode.auto.helpere.AutoHelperTilted;
 
 // Aims at tag cluster 30 (RED far CELL).
 @Config
-@Autonomous(name = "auto tras tilt jos RED", group = "RED")
+@Autonomous(name = "auto starlight", group = "RED")
 public class AutoTrasTiltJosRed extends OpMode {
 
     // ---------- start pose ----------
@@ -28,7 +28,7 @@ public class AutoTrasTiltJosRed extends OpMode {
 
     // ---------- normal route ----------
     public static double heading_first = 0;
-    public static double x_first = 230;
+    public static double x_first = 200;
     public static double y_first = 0;
     public static double heading_final = -90;
     public static double x_final = 410;
@@ -73,7 +73,7 @@ public class AutoTrasTiltJosRed extends OpMode {
         drive.resetMove();
         runtime.reset();
         statetimer.reset();
-        state = State.WAIT_TAGS;
+        state = State.GO_FIRST;
     }
 
     @Override
@@ -81,33 +81,12 @@ public class AutoTrasTiltJosRed extends OpMode {
         drive.update(telemetry);   // one Pinpoint read + turret + vision
 
         switch (state) {
-            case WAIT_TAGS:
-                drive.setFlywheel(Calib.SHOT_SPEED);   // pre-spin while waiting (same speed as teleop)
-                if (drive.tagsSeen()) {
-                    statetimer.reset();
-                    state = State.SHOOT;
-                } else if (runtime.seconds() >= TAG_TIMEOUT_S) {
-                    drive.stopShooter();
-                    drive.resetMove();
-                    statetimer.reset();
-                    state = State.PARK;
-                }
-                break;
-
-            case SHOOT:
-                if (drive.shootFor(FEED_MS, telemetry)) {
-                    drive.resetMove();
-                    statetimer.reset();
-                    state = State.GO_FIRST;
-                }
-                break;
-
             case GO_FIRST:
                 if (go(heading_first, x_first, y_first, false)) {
                     drive.resetMove();
                     drive.stop();
                     statetimer.reset();
-                    state = State.GO_FINAL;
+                    state = State.DONE;
                 }
                 break;
 
