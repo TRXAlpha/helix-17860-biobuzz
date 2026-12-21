@@ -2,7 +2,7 @@
 # MATCH LOG -> SIM. Needs only a JDK. Not part of the robot build.
 #   ./fit.sh path/to/lite_blue_1221_101500.csv   fit the sim to the robot, save fit.properties, replay the match
 #   ./fit.sh --test                              self-test on a simulated "mystery robot"
-# Get logs from the robot first:  adb pull /sdcard/FIRST/matchlogs
+# Get logs from the robot first:  adb pull /sdcard/FIRST/lite_logs
 cd "$(dirname "$0")" || exit 1
 T=../TeamCode/src/main/java/org/firstinspires/ftc/teamcode
 rm -rf out-fit && mkdir out-fit

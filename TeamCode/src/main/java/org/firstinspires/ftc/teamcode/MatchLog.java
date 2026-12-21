@@ -10,7 +10,7 @@ import java.util.Date;
 import java.util.Locale;
 
 /*
- * MATCH LOG: one CSV row per loop, saved on the robot in FIRST/matchlogs/.
+ * MATCH LOG: one CSV row per loop, saved on the robot in FIRST/lite_logs/ (own folder: the SDK prunes old files in FIRST/matchlogs).
  * It logs RAW inputs (sticks, sensors) and RAW outputs (motor powers), not screen text:
  * the sim replays the inputs and compares its outputs, so everything on the screen can be rebuilt.
  *
@@ -18,8 +18,8 @@ import java.util.Locale;
  *   log.row(now, volts, ...);                                // every loop, same order as the header
  *   log.close();                                             // stop()
  *
- * Get the logs on a laptop:  adb pull /sdcard/FIRST/matchlogs
- * Then in sim/:  ./fit.sh matchlogs/<file>.csv   (fits the sim to the robot, then replays the match)
+ * Get the logs on a laptop:  adb pull /sdcard/FIRST/lite_logs
+ * Then in sim/:  ./fit.sh lite_logs/<file>.csv   (fits the sim to the robot, then replays the match)
  *
  * Never crashes the OpMode: a write error just turns the log off.
  */
@@ -33,7 +33,7 @@ public class MatchLog {
     public MatchLog(String name, String header) {
         String f = "";
         if (ON) try {
-            File dir = new File(AppUtil.ROOT_FOLDER, "matchlogs");
+            File dir = new File(AppUtil.ROOT_FOLDER, "lite_logs");
             dir.mkdirs();
             File out = new File(dir, name + "_" + new SimpleDateFormat("MMdd_HHmmss", Locale.US).format(new Date()) + ".csv");
             w = new BufferedWriter(new FileWriter(out), 1 << 16);

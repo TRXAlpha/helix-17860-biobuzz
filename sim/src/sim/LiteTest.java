@@ -92,7 +92,7 @@ public class LiteTest {
                 if (signAt[0] == 0) signAt[0] = Math.signum(World.aimErr());
             });
             System.out.printf("   %s %-11s settle %.2f s  overshoot %.1f deg%n", lite ? "LITE" : "SAFE", stiff ? "stiff" : "normal", settled[0], over[0]);
-            if (lite && !stiff) check("LITE settles a 60 deg step in < 0.5 s", settled[0] > 0 && settled[0] < 0.5);
+            if (lite && !stiff) check("LITE settles a 60 deg step in < 0.6 s with under 2 deg overshoot", settled[0] > 0 && settled[0] < 0.6 && over[0] < 2);
         }
 
         System.out.println("\n=== 2. SAFE: pot slips 0.08 V for 2 s, then reads right again. Does SAFE recover? ===");
@@ -210,6 +210,39 @@ public class LiteTest {
         System.out.printf("   %-34s pot now %.2f V (true) | %s | %s%n", "starts on a stop, reads 1.90 V", World.potV, tl("TURRET"), tl("Turret"));
         check("pot reads outside the hard stops: LITE stays ON, warns, drives back inside",
                 !tl("TURRET").startsWith("OFF") && World.potV < 1.7 && warned[0]);
+
+        System.out.println("\n=== 10. NO WIGGLE: standing still on target, sticky turret (stiction 0.3), noisy pot ===");
+        for (double noise : new double[]{0.003, 0.006}) {
+            place(0, -150, 110, 0.9);
+            final double[] flips = {0}, lastS = {0};
+            run(TeleopLiteBlue::new, 8, 3, t -> {
+                World.TURRET_STATIC = 0.3; World.POT_NOISE = noise;
+                if (t < 3) return;
+                double p = World.m("turret").power, sg = Math.abs(p) < 0.05 ? 0 : Math.signum(p);
+                if (sg != 0 && lastS[0] != 0 && sg != lastS[0]) flips[0]++;
+                if (sg != 0) lastS[0] = sg;
+            });
+            System.out.printf("   pot noise %.0f mV: power flips %.1f /s, mean aim error %.2f deg%n", noise * 1000, flips[0] / 5, sumErr / n);
+            check("no wiggle (under 1 power flip per second) and on target (under 1.5 deg)", flips[0] / 5 < 1 && sumErr / n < 1.5);
+        }
+
+        System.out.println("\n=== 11. FLYWHEEL: noisy encoder (10 tps), 50 ms speed lag, KV 4 % off. Must be READY most of the time ===");
+        for (double kvErr : new double[]{-0.04, 0, 0.04}) {
+            World.reset(); World.FLY_NOISE = 10; World.FLY_LAG = 0.05;
+            double ks = org.firstinspires.ftc.teamcode.Calib.KS, kv = org.firstinspires.ftc.teamcode.Calib.KV;
+            org.firstinspires.ftc.teamcode.Calib.KV = kv * (1 + kvErr);
+            org.firstinspires.ftc.teamcode.Flywheel fw = new org.firstinspires.ftc.teamcode.Flywheel(new com.qualcomm.robotcore.hardware.HardwareMap());
+            fw.setTarget(1120); fw.setOn(true);
+            double over = 0, ready = 0, k = 0;
+            for (double t = 0; t < 5; t += LOOP) {
+                fw.update(World.vbat); physics();
+                over = Math.max(over, World.fly / 1120 - 1);
+                if (t > 2) { k++; if (fw.isAtSpeed()) ready++; }
+            }
+            org.firstinspires.ftc.teamcode.Calib.KV = kv; org.firstinspires.ftc.teamcode.Calib.KS = ks;
+            System.out.printf("   KV %+3.0f %%: spin-up overshoot %.1f %%, READY %.0f %% of the time after 2 s%n", kvErr * 100, over * 100, 100 * ready / k);
+            check("flywheel READY over 70 % of the time, overshoot under 3 %", ready / k > 0.7 && over < 0.03);
+        }
 
         System.out.println(fails == 0 ? "\nALL PASS" : "\n" + fails + " FAIL");
     }

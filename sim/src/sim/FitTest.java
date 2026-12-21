@@ -72,7 +72,7 @@ public class FitTest {
     }
 
     static String latestLog() {
-        java.io.File[] f = new java.io.File("out-logs/matchlogs").listFiles();
+        java.io.File[] f = new java.io.File("out-logs/lite_logs").listFiles();
         Arrays.sort(f, Comparator.comparingLong(java.io.File::lastModified));
         return f[f.length - 1].getPath();
     }

@@ -142,6 +142,7 @@ public class TeleopSafeBlue extends OpMode {
     private double freshErr = 999, freshT = -1e9;                // camera-only: error on the last picture with no push   // friction boost (see STICK_DEG_S)
     private double goodRaw = -1;                  // last accepted pot voltage
     private int badLoops = 0, glitches = 0, resyncs = 0;
+    private double glitchMs = -1e9;                     // last pot glitch: no shot for 200 ms after it
 
     // buttons (edge detect): touchpad, up, down, left, right, square, triangle
     private final boolean[] prev = new boolean[8];
@@ -351,7 +352,8 @@ public class TeleopSafeBlue extends OpMode {
         // ---------- shoot decision ----------
         // camera only: trust only the error of a picture taken with no push running (the turret moves during one)
         double aimErr = camAim && !potGood ? (now - freshT < 300 ? freshErr : 999) : err;
-        boolean onTarget = (fixed || haveAim || camAim) && !saturated && Math.abs(aimErr) <= AIM_TOL_DEG && (potOk || camAim);
+        boolean onTarget = (fixed || haveAim || camAim) && !saturated && Math.abs(aimErr) <= AIM_TOL_DEG && (potOk || camAim)
+                && (!potOk || now - glitchMs > 200);                    // pot angle just after a glitch: not trusted yet
         if (!onTarget) onSince = -1; else if (onSince < 0) onSince = now;
         boolean steady = onTarget && now - onSince >= AIM_SETTLE_MS;
         boolean ok = false;
@@ -460,6 +462,7 @@ public class TeleopSafeBlue extends OpMode {
         if (!inRange || jump) {
             badLoops++;
             glitches++;
+            glitchMs = clock.milliseconds();
             if (!inRange || badLoops < GLITCH_LOOPS) { potOk = false; return; }   // ignore -> driveTurret sets power 0
             v = raw;                         // same new value GLITCH_LOOPS loops in a row -> it is real
             resyncs++;
