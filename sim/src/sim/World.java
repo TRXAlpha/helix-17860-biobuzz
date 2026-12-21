@@ -28,6 +28,7 @@ public class World {
     public static int FIRST_TAG = 38;                       // blue audience by default
     public static int[] OTHER_TAGS = {30, 34, 42};          // other clusters (placed elsewhere)
     public static boolean CAMERA_BLOCKED = false, DEBUG = false;
+    public static double BAD_FRAMES = 0;                    // share of camera frames that are wrong (range +/-25 %, angle +/-6 deg)
     public static double FOV_X = 27.25, FOV_Y = 21, MAX_RANGE = 3500, FPS = 40;
     public static double DRIVE_MAX = 1500, TRACK = 380;     // mm/s at 12 V, track width
     public static double DRIVE_FRIC = 0.05, TURN_FRIC = 0.25;  // power lost to friction (skid-steer turning is hard)
@@ -157,6 +158,7 @@ public class World {
         if (!CAMERA_BLOCKED) {
             double ch = camHeading(), cxp = x + CAM_FWD*Math.cos(ch), cyp = y + CAM_FWD*Math.sin(ch);
             double pr = Math.toRadians(CAM_PITCH_TRUE);
+            boolean bad = BAD_FRAMES > 0 && rnd.nextDouble() < BAD_FRAMES; double badScale = bad ? 1 + (rnd.nextBoolean() ? 0.25 : -0.25) : 1, badTx = bad ? (rnd.nextBoolean() ? 6 : -6) : 0;   // bad frame: range + angle off
             List<int[]> all = new ArrayList<>();
             for (int i = 0; i < 4; i++) all.add(new int[]{FIRST_TAG + i, i, 0});
             for (int base : OTHER_TAGS) for (int i = 0; i < 4; i++) all.add(new int[]{base + i, i, 1});
@@ -171,9 +173,9 @@ public class World {
                 double tx = Math.toDegrees(Math.atan2(xc, zc)), ty = Math.toDegrees(Math.atan2(up, zc));
                 double range = Math.sqrt(dx*dx + dy*dy + dz*dz);
                 if (Math.abs(tx) > FOV_X || Math.abs(ty) > FOV_Y || range > MAX_RANGE) continue;
-                double rs = RANGE_SCALE * (1 + rnd.nextGaussian()*0.01);
+                double rs = RANGE_SCALE * (1 + rnd.nextGaussian()*0.01) * badScale;
                 LLResultTypes.FiducialResult fr = new LLResultTypes.FiducialResult();
-                fr.id = tg[0]; fr.tx = tx + rnd.nextGaussian()*0.1; fr.ty = ty + rnd.nextGaussian()*0.1;
+                fr.id = tg[0]; fr.tx = tx + badTx + rnd.nextGaussian()*0.1; fr.ty = ty + rnd.nextGaussian()*0.1;
                 fr.p = new Position(xc*rs, -up*rs, zc*rs);
                 r.fid.add(fr);
             }
@@ -192,7 +194,7 @@ public class World {
         pend.clear(); pendR.clear(); shots = 0; shotAimMax = 0; shotPct.clear(); feedT = 0; pad = new Gamepad(); tele = new Tele(); rnd = new Random(1);
         for (Object o : dev.values()) if (o instanceof Motor) { ((Motor) o).power = 0; ((Motor) o).dir = DcMotorSimple.Direction.FORWARD; ((Motor) o).amps = 0; ((Motor) o).zpb = DcMotor.ZeroPowerBehavior.FLOAT; }
         CAMERA_BLOCKED = false;
-        POT_MODE = 0; POT_OFFSET = 0; POT_NOISE = 0.002; TURRET_STATIC = 0; TURRET_FRIC = 0.08; LL_TIME_ERR = 0; TURRET_JAMMED = false; TURRET_BACKWARDS = false; ODO_FROZEN = false; ODO_FAULT = false;
+        POT_MODE = 0; POT_OFFSET = 0; POT_NOISE = 0.002; TURRET_STATIC = 0; BAD_FRAMES = 0; TURRET_FRIC = 0.08; LL_TIME_ERR = 0; TURRET_JAMMED = false; TURRET_BACKWARDS = false; ODO_FROZEN = false; ODO_FAULT = false;
         applyFit(); vbat = VOC;
     }
 
