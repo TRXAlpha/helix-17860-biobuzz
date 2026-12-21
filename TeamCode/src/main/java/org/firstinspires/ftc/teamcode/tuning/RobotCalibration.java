@@ -341,7 +341,7 @@ public class RobotCalibration extends OpMode {
             allOff();
             fw.setBrake(true);
             what = "stopping the flywheel";
-            if (Math.abs(fw.getVelD()) < 30 || tm.seconds() > 4) { fw.setBrake(false); next(); }
+            if (Math.abs(fw.motorD().getVelocity()) < 30 || tm.seconds() > 4) { fw.setBrake(false); next(); }
         } else if (phase == 1) {                              // rest volts
             what = "rest";
             sumA += volts; n++;

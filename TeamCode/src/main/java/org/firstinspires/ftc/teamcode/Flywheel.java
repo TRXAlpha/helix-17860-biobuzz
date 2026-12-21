@@ -48,7 +48,7 @@ public class Flywheel {
 
     private final DcMotorEx d, s;
     private final VoltageSensor battery;
-    private double target = 0, vel = 0, volts = NOMINAL_V, power = 0, cmd = 0;   // cmd = ramped target
+    private double target = 0, vel = 0, velD = 0, velS = 0, volts = NOMINAL_V, power = 0, cmd = 0;   // cmd = ramped target
     private final ElapsedTime rampTimer = new ElapsedTime();
     private long lastVoltNs = 0;                 // own battery read: every 100 ms (slow read)
     private boolean on = false, atSpeed = false, spunUp = false;
@@ -96,7 +96,7 @@ public class Flywheel {
     private void control() {
         double dt = Math.min(0.1, rampTimer.seconds());               // for the ramp
         rampTimer.reset();
-        vel = (d.getVelocity() + s.getVelocity()) / 2.0;
+        velD = d.getVelocity(); velS = s.getVelocity(); vel = (velD + velS) / 2.0;
         if (!on || target <= 0) {
             cmd = vel;                                                    // ramp starts from the real speed
             power = 0;
@@ -123,7 +123,7 @@ public class Flywheel {
 
     /** Raw power, no control (calibration only). */
     public void setRawPower(double p) {
-        vel = (d.getVelocity() + s.getVelocity()) / 2.0;
+        velD = d.getVelocity(); velS = s.getVelocity(); vel = (velD + velS) / 2.0;
         power = p;
         atSpeed = false;
         d.setPower(p);
@@ -145,8 +145,8 @@ public class Flywheel {
     }
 
     public double getVelocity() { return vel; }
-    public double getVelD() { return d.getVelocity(); }
-    public double getVelS() { return s.getVelocity(); }
+    public double getVelD() { return velD; }   // as read in the last update (no extra hub read)
+    public double getVelS() { return velS; }
     public double getVolts() { return volts; }
     public double getPower() { return power; }
     public double getRampedTarget() { return cmd; }
