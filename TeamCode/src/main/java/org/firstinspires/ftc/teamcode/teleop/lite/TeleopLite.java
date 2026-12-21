@@ -1,0 +1,363 @@
+package org.firstinspires.ftc.teamcode.teleop.lite;
+
+import com.acmerobotics.dashboard.FtcDashboard;
+import com.acmerobotics.dashboard.config.Config;
+import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
+import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.Limelight3A;
+import com.qualcomm.hardware.lynx.LynxModule;
+import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.hardware.AnalogInput;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.util.ElapsedTime;
+
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
+import org.firstinspires.ftc.teamcode.Calib;
+import org.firstinspires.ftc.teamcode.CellVision;
+import org.firstinspires.ftc.teamcode.Flywheel;
+import org.firstinspires.ftc.teamcode.Power;
+import org.firstinspires.ftc.teamcode.ShotTable;
+
+import java.util.List;
+
+/*
+ * TELEOP LITE: same buttons as TELEOP SAFE, one file for both alliances (TeleopLiteRed / TeleopLiteBlue).
+ *
+ * HOW IT AIMS (one path, read top to bottom in loop()):
+ *   STEP 1  Camera frame -> CELL center as a FIELD point. Uses the pose from when the picture was taken.
+ *   STEP 2  Every loop: turret angle to that point from the odometry pose. The camera only corrects the point.
+ *           No odometry? The pose freezes, the camera keeps moving the point -> it aims on the camera alone.
+ *   STEP 3  Feedforward: the turret turns against the robot's turn AND its forward motion. This is what
+ *           keeps the aim while driving. Feedback (kP) only removes what is left.
+ *   STEP 4  Shoot while moving (SOTM): the ball keeps the robot's speed. Aim at a "virtual" CELL:
+ *           CELL - robot velocity x ball flight time. Flywheel speed uses the virtual distance too.
+ *           Set SOTM = false to turn it off. MEASURE TOF_S / TOF_S_PER_M (slow-motion video).
+ *
+ * DRIVER (PS5):
+ *   Left stick Y + right stick X  drive        L1 hold   intake         Circle hold  unjam
+ *   R2 hold       shoot when ready             Triangle  auto-fire      Square       flywheel on/off
+ *   Touchpad      AIM <-> FIXED                D-pad     fixed spot     Share        forget the CELL
+ *   L2 hold       dead man: stagiu forward     R1        freeze turret
+ */
+@Config
+public abstract class TeleopLite extends OpMode {
+
+    // ---- turret control: power = kV*rate + kD*(rate - speed) + kP*error + kS*sign(error) + kI*sum(error) ----
+    public static double kP = 0.02, kD = 0.0004, kS = 0.12, kV = 0.0015;
+    public static double kI = 0.15, I_MAX = 0.4;   // kI: pushes harder the longer it is stuck (friction)
+    public static double DEADBAND_DEG = 0.75, MAX_POWER = 1;
+    public static double POT_ALPHA = 0.6;          // pot smoothing (1 = none). Lower = smoother but later.
+    public static double GLITCH_V = 0.4;           // pot jump bigger than this in one loop = bad reading
+    // ---- vision ----
+    public static int PIPELINE = 2;
+    public static double LOST_MS = 300, CENTER_ALPHA = 0.5, JUMP_MM = 400, SCAN_DEG_S = 60;
+    // ---- shooting ----
+    public static double AIM_TOL_DEG = 3, AIM_SETTLE_MS = 100, SPEED_DEADBAND = 10;
+    public static int FIRE_MIN_TAGS = 2;
+    // ---- shoot while moving ----
+    public static boolean SOTM = true;
+    public static double TOF_S = 0.25, TOF_S_PER_M = 0.15;   // ball flight time = TOF_S + TOF_S_PER_M * meters
+    public static double VEL_ALPHA = 0.3;                    // robot velocity smoothing (1 = none)
+    public static double SOTM_MAX_MM_S = 1200;               // auto-fire waits above this robot speed
+
+    protected abstract boolean red();
+
+    private DcMotor stanga, dreapta, turret, intake, stagiu;
+    private AnalogInput pot;
+    private Limelight3A ll;
+    private GoBildaPinpointDriver odo;
+    private Flywheel fw;
+    private Power power;
+    private final ElapsedTime clock = new ElapsedTime();
+
+    // robot (field frame: mm, rad, mm/s)
+    private double x, y, head, omega, vx, vy, lastX, lastY;
+    private boolean odoFault;
+    // turret (deg, + = left, 0 = front)
+    private double potV, deg, lastDeg, turretVel, target, rate, minDeg, maxDeg, scanDir = 1, iSum;
+    private boolean potOk = true, saturated;
+    private int badLoops;
+    // CELL
+    private boolean haveAim;
+    private double fx, fy, aimDist, lastSeen = -1e9, lastStale = 1e9;
+    private int tags;
+    // modes
+    private boolean fixed, frozen, autoFire, flyWasOn;
+    private String fixedName = "";
+    private double fixedV, lastMs, onSince = -1, loopAvg;
+    private final boolean[] prev = new boolean[8];
+
+    // pose history, so a camera frame uses the pose from when it was taken
+    private static final int H = 32;
+    private final double[] hT = new double[H], hX = new double[H], hY = new double[H], hHead = new double[H], hDeg = new double[H];
+    private int hI;
+
+    @Override
+    public void init() {
+        telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
+        for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
+        Calib.load();
+        ShotTable.load();
+        stanga = hardwareMap.dcMotor.get("stanga");
+        dreapta = hardwareMap.dcMotor.get("dreapta");
+        dreapta.setDirection(DcMotorSimple.Direction.REVERSE);
+        intake = hardwareMap.dcMotor.get("intake");
+        stagiu = hardwareMap.dcMotor.get("stagiu");
+        stagiu.setDirection(DcMotorSimple.Direction.REVERSE);
+        turret = hardwareMap.dcMotor.get("turret");
+        turret.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        for (DcMotor m : new DcMotor[]{stanga, dreapta, intake, stagiu, turret})
+            m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        pot = hardwareMap.get(AnalogInput.class, "potTurela");
+
+        ll = hardwareMap.get(Limelight3A.class, "limelight");
+        ll.setPollRateHz(100);
+        ll.pipelineSwitch(PIPELINE);
+        ll.start();
+
+        odo = hardwareMap.get(GoBildaPinpointDriver.class, "pinpoint");
+        odo.setOffsets(-44.3, -6.6, DistanceUnit.MM);
+        odo.setEncoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
+        odo.setEncoderDirections(GoBildaPinpointDriver.EncoderDirection.REVERSED, GoBildaPinpointDriver.EncoderDirection.FORWARD);
+        odo.resetPosAndIMU();                       // pose = 0,0,0 at INIT (keep the robot still)
+
+        fw = new Flywheel(hardwareMap);
+        power = new Power(hardwareMap);
+
+        double a = Calib.turretDeg(Calib.V_LIMIT_MIN), b = Calib.turretDeg(Calib.V_LIMIT_MAX);
+        minDeg = Math.min(a, b);
+        maxDeg = Math.max(a, b);
+        potV = pot.getVoltage();
+        deg = lastDeg = target = Calib.turretDeg(potV);
+    }
+
+    @Override
+    public void init_loop() {
+        telemetry.addData("ALLIANCE", red() ? "RED" : "BLUE");
+        telemetry.addData("Calibration", Calib.fromFile ? "loaded" : "DEFAULTS - run ROBOT CALIBRATION");
+        telemetry.addData("Shot table", ShotTable.size() >= 2 ? ShotTable.size() + " points" : "none - fixed speed");
+        telemetry.addData("Battery", "%.2f V", power.read());
+        telemetry.update();
+    }
+
+    @Override
+    public void start() {
+        fw.setOn(true);
+        presses();                                  // buttons held from INIT do not count
+        clock.reset();
+    }
+
+    @Override
+    public void loop() {
+        double now = clock.milliseconds(), dt = (now - lastMs) / 1000.0;
+        lastMs = now;
+        if (dt <= 0) return;
+        loopAvg += 0.05 * (dt * 1000 - loopAvg);
+        double volts = power.read();
+        boolean[] pr = presses();
+
+        // ---------- drive ----------
+        double fwd = gamepad1.left_stick_y, turn = -gamepad1.right_stick_x;
+        double m = Math.max(1, Math.abs(fwd) + Math.abs(turn));
+        double[] d = power.drive((fwd + turn) / m, (fwd - turn) / m, dt);
+        stanga.setPower(d[0]);
+        dreapta.setPower(d[1]);
+
+        // ---------- sensors ----------
+        readOdometry(dt);
+        readPot(dt);
+        hT[hI] = now; hX[hI] = x; hY[hI] = y; hHead[hI] = head; hDeg[hI] = deg;
+        hI = (hI + 1) % H;
+        readCamera(now);                            // STEP 1
+
+        // ---------- buttons ----------
+        if (pr[0]) { if (fixed) fixed = false; else setFixed("FRONT", Calib.V_FRONT); }
+        if (pr[1]) setFixed("FRONT", Calib.V_FRONT);
+        if (pr[2]) setFixed("BACK", Calib.V_BACK);
+        if (pr[3]) setFixed("LEFT", Calib.V_LEFT);
+        if (pr[4]) setFixed("RIGHT", Calib.V_RIGHT);
+        if (pr[5]) fw.setOn(!fw.isOn());
+        if (pr[6]) autoFire = !autoFire;
+        if (pr[7]) frozen = !frozen;
+        if (gamepad1.share) { haveAim = false; tags = 0; }
+
+        // ---------- turret ----------
+        aim(dt);                                    // STEPS 2-4 -> target, rate
+        double err = target - deg;
+        double p = kV * rate + kD * (rate - turretVel);
+        if (Math.abs(err) <= DEADBAND_DEG || err * iSum < 0) iSum = 0;    // on target / passed it: forget
+        else iSum = Math.max(-I_MAX / kI, Math.min(I_MAX / kI, iSum + err * dt));
+        if (Math.abs(err) > DEADBAND_DEG) p += kP * err + Math.copySign(kS, err) + kI * iSum;
+        p = -Math.max(-MAX_POWER, Math.min(MAX_POWER, p));         // + deg (left) = lower pot volts
+        if ((potV >= Calib.V_LIMIT_MAX && p > 0) || (potV <= Calib.V_LIMIT_MIN && p < 0)) p = 0;   // end stops
+        if (!potOk || frozen) p = 0;
+        turret.setPower(p);
+
+        // ---------- flywheel ----------
+        boolean r2 = gamepad1.right_trigger > 0.5;
+        if (r2) fw.setOn(true);
+        if (fw.isOn() && !flyWasOn && fw.getVelocity() < 100) power.learnFromFlywheelStart();
+        flyWasOn = fw.isOn();
+        double speed = haveAim && ShotTable.size() >= 2 ? ShotTable.speedFor(aimDist) : Calib.SHOT_SPEED;
+        if (Math.abs(speed - fw.getTarget()) > SPEED_DEADBAND) fw.setTarget(speed);
+        fw.update(volts);
+
+        // ---------- shoot ----------
+        boolean onTarget = (fixed || haveAim) && !saturated && potOk && Math.abs(err) <= AIM_TOL_DEG;
+        if (!onTarget) onSince = -1; else if (onSince < 0) onSince = now;
+        boolean steady = onTarget && now - onSince >= AIM_SETTLE_MS;
+        boolean slowEnough = !SOTM || Math.hypot(vx, vy) <= SOTM_MAX_MM_S;
+        String why = !fw.isOn() ? "flywheel OFF (Square)"
+                : frozen ? "turret FROZEN (R1): R2 shoots"
+                : fixed ? "FIXED " + fixedName + ": R2 shoots"
+                : !haveAim ? "scanning for tags"
+                : tags < FIRE_MIN_TAGS ? "looking for tags"
+                : saturated ? "turret at limit - turn robot"
+                : !steady ? "aiming"
+                : !slowEnough ? "too fast for SOTM"
+                : !fw.isAtSpeed() ? "speeding up" : "FIRE";
+        boolean auto = autoFire && why.equals("FIRE");
+        boolean r2Ready = frozen || steady || (!fixed && !haveAim);
+        boolean feed = fw.isAtSpeed() && (auto || (r2 && r2Ready));
+
+        // ---------- intake + stagiu ----------
+        boolean deadMan = gamepad1.left_trigger > 0.5;
+        if (gamepad1.circle)  { intake.setPower(-1); stagiu.setPower(-1); }
+        else if (deadMan)     { intake.setPower(feed || gamepad1.left_bumper ? 1 : 0); stagiu.setPower(1); }
+        else if (feed)        { intake.setPower(1); stagiu.setPower(1); }
+        else                  { intake.setPower(gamepad1.left_bumper ? 1 : 0); stagiu.setPower(0); }
+
+        // ---------- screen ----------
+        telemetry.addData("TURRET", fixed ? "FIXED " + fixedName : frozen ? "FROZEN (R1)" : haveAim ? "AIM" : "SCAN");
+        telemetry.addData("AUTO-FIRE", autoFire ? "ON" : "OFF - hold R2");
+        telemetry.addData("SHOOT", deadMan ? "L2 DEAD MAN" : r2 ? (feed ? "R2: FIRING" : "R2: waiting") : why);
+        telemetry.addData("Speed", "%.0f / %.0f", fw.getVelocity(), fw.getTarget());
+        telemetry.addData("Tags / dist", "%d / %.0f cm%s", tags, aimDist, SOTM ? " (virtual)" : "");
+        telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f%s", deg, target, err, potOk ? "" : "  POT BAD");
+        telemetry.addData("Robot", "%.0f mm/s  %.0f deg/s%s", Math.hypot(vx, vy), Math.toDegrees(omega), odoFault ? "  ODOMETRY FAULT" : "");
+        telemetry.addData("Loop", "%.1f ms   battery %.2f V", loopAvg, volts);
+        telemetry.update();
+    }
+
+    // ===================== STEPS 2-4: where to point the turret =====================
+
+    private void aim(double dt) {
+        rate = 0;
+        saturated = false;
+        if (fixed) { target = clampDeg(Calib.turretDeg(fixedV)); return; }
+        if (!haveAim) {                                             // never seen the CELL: sweep
+            if (target >= maxDeg - 5) scanDir = -1; else if (target <= minDeg + 5) scanDir = 1;
+            target = clampDeg(target + scanDir * SCAN_DEG_S * dt);
+            rate = scanDir * SCAN_DEG_S;
+            return;
+        }
+        // STEP 4: virtual CELL. Flight time depends on distance, distance on the point: 3 rounds is plenty.
+        double ax = fx, ay = fy;
+        if (SOTM) for (int i = 0; i < 3; i++) {
+            double tof = TOF_S + TOF_S_PER_M * Math.hypot(ax - x, ay - y) / 1000;
+            ax = fx - vx * tof;
+            ay = fy - vy * tof;
+        }
+        double dx = ax - x, dy = ay - y, r2 = Math.max(dx * dx + dy * dy, 1);
+        aimDist = Math.sqrt(r2) / 10;
+        // STEP 2: angle to the point, robot frame
+        double want = AngleUnit.normalizeDegrees(Math.toDegrees(Math.atan2(dy, dx) - head));
+        target = reachable(want);
+        saturated = Math.abs(AngleUnit.normalizeDegrees(want - target)) > 0.5;
+        // STEP 3: how fast that angle changes = the point drifting across (driving) minus the robot's turn
+        if (!saturated) rate = Math.toDegrees((dy * vx - dx * vy) / r2 - omega);
+    }
+
+    // ===================== sensors =====================
+
+    private void readOdometry(double dt) {
+        odo.update();
+        Pose2D pose = odo.getPosition();
+        x = pose.getX(DistanceUnit.MM);
+        y = pose.getY(DistanceUnit.MM);
+        double h = pose.getHeading(AngleUnit.RADIANS);
+        omega = AngleUnit.normalizeRadians(h - head) / dt;        // own rate: same source as the pose
+        head = h;
+        vx += VEL_ALPHA * ((x - lastX) / dt - vx);
+        vy += VEL_ALPHA * ((y - lastY) / dt - vy);
+        lastX = x;
+        lastY = y;
+        GoBildaPinpointDriver.DeviceStatus s = odo.getDeviceStatus();
+        odoFault = s.name().startsWith("FAULT");
+    }
+
+    /** Pot -> turret angle. A big jump is ignored for 2 loops (bad contact); the 3rd time it is real. */
+    private void readPot(double dt) {
+        double raw = pot.getVoltage();
+        boolean bad = raw < 0.03 || raw > 3.25 || Math.abs(raw - potV) > GLITCH_V;
+        if (bad && raw >= 0.03 && raw <= 3.25 && ++badLoops >= 3) { potV = raw; bad = false; }
+        potOk = !bad;
+        if (bad) return;
+        badLoops = 0;
+        potV += POT_ALPHA * (raw - potV);
+        deg = Calib.turretDeg(potV);
+        turretVel += 0.5 * ((deg - lastDeg) / dt - turretVel);
+        lastDeg = deg;
+    }
+
+    /** STEP 1: new frame with our CELL -> field point (fx, fy), using the pose when the picture was taken. */
+    private void readCamera(double now) {
+        if (now - lastSeen > LOST_MS) tags = 0;
+        LLResult r = ll.getLatestResult();
+        if (r == null) return;
+        double stale = r.getStaleness();
+        boolean fresh = stale < lastStale;                          // staleness drops on a new frame
+        lastStale = stale;
+        if (!fresh || !r.isValid()) return;
+        List<CellVision.Tag> t = CellVision.tags(r, red() ? new int[]{30, 34} : new int[]{38, 42});
+        double[] c = CellVision.center(t, Calib.CAM_PITCH_DEG, Calib.DIST_SCALE);
+        if (c == null || !potOk) return;
+        double tFrame = now - stale - r.getCaptureLatency() - r.getTargetingLatency();
+        int j = (hI - 1 + H) % H;
+        for (int s = 0; s < H - 1 && hT[j] > tFrame; s++) j = (j - 1 + H) % H;
+        double a = hHead[j] + Math.toRadians(hDeg[j]);              // turret direction on the field then
+        double nx = hX[j] + c[0] * Math.cos(a) - c[1] * Math.sin(a);
+        double ny = hY[j] + c[0] * Math.sin(a) + c[1] * Math.cos(a);
+        if (!haveAim || Math.hypot(nx - fx, ny - fy) > JUMP_MM) { fx = nx; fy = ny; }
+        else { fx += CENTER_ALPHA * (nx - fx); fy += CENTER_ALPHA * (ny - fy); }
+        haveAim = true;
+        tags = t.size();
+        lastSeen = now;
+    }
+
+    // ===================== small helpers =====================
+
+    private void setFixed(String name, double volts) { fixed = true; fixedName = name; fixedV = volts; }
+
+    private double clampDeg(double a) { return Math.max(minDeg, Math.min(maxDeg, a)); }
+
+    /** Closest reachable turret angle to want (tries want and want +/- 360). */
+    private double reachable(double want) {
+        double best = 0, bestOut = Double.MAX_VALUE;
+        for (int k = -1; k <= 1; k++) {
+            double a = want + 360.0 * k, out = Math.abs(a - clampDeg(a));
+            if (out < bestOut) { bestOut = out; best = clampDeg(a); }
+        }
+        return best;
+    }
+
+    /** Pressed this loop: touchpad, up, down, left, right, square, triangle, R1. */
+    private boolean[] presses() {
+        boolean[] b = {gamepad1.touchpad, gamepad1.dpad_up, gamepad1.dpad_down, gamepad1.dpad_left,
+                gamepad1.dpad_right, gamepad1.square, gamepad1.triangle, gamepad1.right_bumper};
+        boolean[] e = new boolean[b.length];
+        for (int i = 0; i < b.length; i++) { e[i] = b[i] && !prev[i]; prev[i] = b[i]; }
+        return e;
+    }
+
+    @Override
+    public void stop() {
+        for (DcMotor mo : new DcMotor[]{stanga, dreapta, intake, stagiu, turret}) if (mo != null) mo.setPower(0);
+        if (fw != null) fw.stop();
+        if (ll != null) ll.stop();
+    }
+}
