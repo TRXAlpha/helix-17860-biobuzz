@@ -200,6 +200,7 @@ public class Fit {
     /** Real teleop code, fitted sim, logged sticks + buttons. Prints sim vs robot; writes replay_<name>.csv. */
     static void replay() throws IOException {
         org.firstinspires.ftc.teamcode.MatchLog.ON = false;              // do not log the replay itself
+        org.firstinspires.ftc.teamcode.teleop.lite.TeleopLite.SWAP_INTAKE_STAGIU = false;   // sim robot config is not swapped
         boolean red = name.contains("red");
         World.reset();
         World.FIRST_TAG = red ? 34 : 38;

@@ -57,15 +57,17 @@ import java.util.List;
 public abstract class TeleopLite extends OpMode {
 
     // ---- turret control: power = kV*rate + kD*(rate - speed) + kP*error + kS*sign(error) + kI*sum(error) ----
-    public static double kP = 0.02, kD = 0.0008, kS = 0.12, kV = 0.0015;
+    public static double kP = 0.02, kD = 0.0008, kS = 0.2, kV = 0.0015;   // kS, kV: as tuned in SAFE
     public static double kI = 0.15, I_MAX = 0.4, I_SLOW_DEG_S = 20;   // kI: pushes harder the longer it is stuck
                                                                       // (only while it barely moves: no wind-up)
     public static double DEADBAND_DEG = 0.75, MAX_POWER = 1;
     public static double STUCK_POWER = 0.6, STUCK_MS = 700, STUCK_REST_MS = 500;   // jammed: rest the motor
     public static double POT_ALPHA = 0.6;          // pot smoothing (1 = none). Lower = smoother but later.
     public static double GLITCH_V = 0.4;           // pot jump bigger than this in one loop = bad reading
-    // ---- intake + stagiu: + = balls IN / UP. Wrong way on the robot? Flip here (Dashboard), no rewiring ----
-    public static boolean INTAKE_REVERSED = false, STAGIU_REVERSED = false;
+    // ---- intake + stagiu (read in INIT: restart the OpMode after a change) ----
+    // SWAP: the robot config has the "intake" and "stagiu" names on each other's motor.
+    // REVERSED: that motor still runs the wrong way. + = balls IN / UP.
+    public static boolean SWAP_INTAKE_STAGIU = true, INTAKE_REVERSED = false, STAGIU_REVERSED = false;
     // ---- vision ----
     public static int PIPELINE = 2;
     public static double LOST_MS = 300, CENTER_ALPHA = 0.5, JUMP_MM = 400, SCAN_DEG_S = 60;
@@ -127,9 +129,10 @@ public abstract class TeleopLite extends OpMode {
         stanga = hardwareMap.dcMotor.get("stanga");
         dreapta = hardwareMap.dcMotor.get("dreapta");
         dreapta.setDirection(DcMotorSimple.Direction.REVERSE);
-        intake = hardwareMap.dcMotor.get("intake");
-        stagiu = hardwareMap.dcMotor.get("stagiu");
-        stagiu.setDirection(DcMotorSimple.Direction.REVERSE);
+        intake = hardwareMap.dcMotor.get(SWAP_INTAKE_STAGIU ? "stagiu" : "intake");
+        stagiu = hardwareMap.dcMotor.get(SWAP_INTAKE_STAGIU ? "intake" : "stagiu");
+        intake.setDirection(INTAKE_REVERSED ? DcMotorSimple.Direction.REVERSE : DcMotorSimple.Direction.FORWARD);
+        stagiu.setDirection(STAGIU_REVERSED ? DcMotorSimple.Direction.FORWARD : DcMotorSimple.Direction.REVERSE);
         turret = hardwareMap.dcMotor.get("turret");
         turret.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         for (DcMotor m : new DcMotor[]{stanga, dreapta, intake, stagiu, turret})
@@ -160,6 +163,8 @@ public abstract class TeleopLite extends OpMode {
     @Override
     public void init_loop() {
         telemetry.addData("ALLIANCE", red() ? "RED" : "BLUE");
+        telemetry.addData("Intake / stagiu", "%s%s%s", SWAP_INTAKE_STAGIU ? "names SWAPPED  " : "",
+                INTAKE_REVERSED ? "intake REVERSED  " : "", STAGIU_REVERSED ? "stagiu FORWARD" : "");
         telemetry.addData("Calibration", Calib.fromFile ? "loaded" : "DEFAULTS - run ROBOT CALIBRATION");
         telemetry.addData("Shot table", ShotTable.size() >= 2 ? ShotTable.size() + " points" : "none - fixed speed");
         telemetry.addData("Battery", "%.2f V", power.read());
@@ -214,7 +219,7 @@ public abstract class TeleopLite extends OpMode {
         double err = target - deg;
         double p = kV * rate + kD * (rate - turretVel);
         if (Math.abs(err) <= DEADBAND_DEG || err * iSum < 0) iSum = 0;              // on target / passed it
-        else if (Math.abs(turretVel - rate) < I_SLOW_DEG_S)                           // stuck: push harder
+        else if (Math.abs(turretVel) < I_SLOW_DEG_S)                                  // stuck: push harder
             iSum = Math.max(-I_MAX / kI, Math.min(I_MAX / kI, iSum + err * dt));
         if (Math.abs(err) > DEADBAND_DEG) p += kP * err + Math.copySign(kS, err) + kI * iSum;
         p *= 12.0 / volts;                                          // same push on a full or a tired battery
@@ -260,8 +265,8 @@ public abstract class TeleopLite extends OpMode {
         else if (deadMan)     { in = feed || gamepad1.left_bumper ? 1 : 0; st = 1; }
         else if (feed)        { in = 1; st = 1; }
         else                  { in = gamepad1.left_bumper ? 1 : 0; st = 0; }
-        intake.setPower(INTAKE_REVERSED ? -in : in);
-        stagiu.setPower(STAGIU_REVERSED ? -st : st);
+        intake.setPower(in);
+        stagiu.setPower(st);
 
         // ---------- match log ----------
         boolean[] b = {gamepad1.touchpad, gamepad1.dpad_up, gamepad1.dpad_down, gamepad1.dpad_left, gamepad1.dpad_right,
