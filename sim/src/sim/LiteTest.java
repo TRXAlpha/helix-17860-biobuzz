@@ -75,6 +75,24 @@ public class LiteTest {
         place(0, -150, 90, 0.663); World.TURRET_FRIC = 0.3; run(TeleopLiteBlue::new, 9, 2, LiteTest::arc);
         System.out.printf("   LITE  mean %.2f  max %.2f%n", sumErr / n, maxErr);
 
+        System.out.println("\n=== 1c. SNAP: locked on, then the robot jumps 60 deg. Time to within 2 deg and staying ===");
+        for (int k = 0; k < 4; k++) {
+            boolean lite = k % 2 == 1, stiff = k >= 2;
+            place(0, -150, 90 + 20, 0.663); if (stiff) World.TURRET_FRIC = 0.3;
+            final double[] settled = {-1}, over = {0}; final boolean[] jumped = {false}; final double[] signAt = {0};
+            run(lite ? TeleopLiteBlue::new : TeleopSafeBlue::new, 4, 99, t -> {
+                if (t >= 2 && !jumped[0]) { World.h += Math.toRadians(60); jumped[0] = true; }
+                if (t < 2) return;
+                double e = Math.abs(World.aimErr());
+                if (e < 2 && settled[0] < 0) settled[0] = t - 2; else if (e >= 2) settled[0] = -1;
+                if (System.getenv("TRACE") != null && t < 3) System.out.printf("        t %.2f err %.1f potW %.2f turret %.2f  %s%n", t - 2, World.aimErr(), World.potW, World.m("turret").power, tl("Turret"));
+                over[0] = Math.max(over[0], World.aimErr() * Math.signum(World.aimErr() * (t - 2 < 0.1 ? 0 : 1)) * 0 + (signAt[0] == 0 ? 0 : Math.max(0, -signAt[0] * World.aimErr())));
+                if (signAt[0] == 0) signAt[0] = Math.signum(World.aimErr());
+            });
+            System.out.printf("   %s %-11s settle %.2f s  overshoot %.1f deg%n", lite ? "LITE" : "SAFE", stiff ? "stiff" : "normal", settled[0], over[0]);
+            if (lite && !stiff) check("LITE settles a 60 deg step in < 0.5 s", settled[0] > 0 && settled[0] < 0.5);
+        }
+
         System.out.println("\n=== 2. SAFE: pot slips 0.08 V for 2 s, then reads right again. Does SAFE recover? ===");
         place(0, -150, 90 + 35, 0.663);
         run(TeleopSafeBlue::new, 15, 12, t -> World.POT_OFFSET = t > 2 && t < 4 ? 0.08 : 0);
@@ -123,6 +141,16 @@ public class LiteTest {
         });
         System.out.printf("   aim error after moving: max %.2f deg%n", maxErr);
         check("odometry aim holds within 4 deg", maxErr < 4);
+
+        System.out.println("\n=== 6. LITE jammed turret: motor must rest, not push full power all the time ===");
+        place(0, -150, 90 + 40, 0.663);
+        final int[] hi = {0}, all = {0};
+        run(TeleopLiteBlue::new, 5, 99, t -> {
+            World.TURRET_JAMMED = t > 0.5;
+            if (t > 1.5) { all[0]++; if (Math.abs(World.m("turret").power) > 0.5) hi[0]++; }
+        });
+        System.out.printf("   high power in %d %% of loops, screen: %s%n", 100 * hi[0] / all[0], tl("Turret"));
+        check("jammed: high power under 70 % of the time, STUCK shown", hi[0] < 0.7 * all[0] && tl("Turret").toLowerCase().contains("stuck"));
 
         System.out.println(fails == 0 ? "\nALL PASS" : "\n" + fails + " FAIL");
     }
