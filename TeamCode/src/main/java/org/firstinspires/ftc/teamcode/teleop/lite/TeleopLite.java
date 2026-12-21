@@ -37,6 +37,13 @@ import java.util.List;
  *           CELL - robot velocity x ball flight time. Flywheel speed uses the virtual distance too.
  *           Set SOTM = false to turn it off. MEASURE TOF_S / TOF_S_PER_M (slow-motion video).
  *
+ * TUNE THE TURRET (Dashboard, robot on the field, in this order):
+ *   1. kS: raise until a 5 deg error always starts the turret moving. Then a bit less.
+ *   2. kV: spin the robot in place. Raise until the turret holds still on the CELL.
+ *   3. kP: raise until a big error overshoots, then take 30 % off. kD: raise if it wobbles.
+ *   4. kI: raise if it stops 1-3 deg short. Lower if it creeps past.
+ *   5. TOF: film shots in slow motion, ball flight time at 2 distances -> TOF_S, TOF_S_PER_M.
+ *
  * DRIVER (PS5):
  *   Left stick Y + right stick X  drive        L1 hold   intake         Circle hold  unjam
  *   R2 hold       shoot when ready             Triangle  auto-fire      Square       flywheel on/off
@@ -47,14 +54,17 @@ import java.util.List;
 public abstract class TeleopLite extends OpMode {
 
     // ---- turret control: power = kV*rate + kD*(rate - speed) + kP*error + kS*sign(error) + kI*sum(error) ----
-    public static double kP = 0.02, kD = 0.0004, kS = 0.12, kV = 0.0015;
-    public static double kI = 0.15, I_MAX = 0.4;   // kI: pushes harder the longer it is stuck (friction)
+    public static double kP = 0.02, kD = 0.0008, kS = 0.12, kV = 0.0015;
+    public static double kI = 0.15, I_MAX = 0.4, I_SLOW_DEG_S = 20;   // kI: pushes harder the longer it is stuck
+                                                                      // (only while it barely moves: no wind-up)
     public static double DEADBAND_DEG = 0.75, MAX_POWER = 1;
+    public static double STUCK_POWER = 0.6, STUCK_MS = 700, STUCK_REST_MS = 500;   // jammed: rest the motor
     public static double POT_ALPHA = 0.6;          // pot smoothing (1 = none). Lower = smoother but later.
     public static double GLITCH_V = 0.4;           // pot jump bigger than this in one loop = bad reading
     // ---- vision ----
     public static int PIPELINE = 2;
     public static double LOST_MS = 300, CENTER_ALPHA = 0.5, JUMP_MM = 400, SCAN_DEG_S = 60;
+    public static double FAST_DEG_S = 90;          // turret/robot turning faster: frame timing errors are too big
     // ---- shooting ----
     public static double AIM_TOL_DEG = 3, AIM_SETTLE_MS = 100, SPEED_DEADBAND = 10;
     public static int FIRE_MIN_TAGS = 2;
@@ -80,7 +90,8 @@ public abstract class TeleopLite extends OpMode {
     // turret (deg, + = left, 0 = front)
     private double potV, deg, lastDeg, turretVel, target, rate, minDeg, maxDeg, scanDir = 1, iSum;
     private boolean potOk = true, saturated;
-    private int badLoops;
+    private int badLoops, stalls;
+    private double stuckDeg, stuckSince = -1, restUntil, lastScreen;
     // CELL
     private boolean haveAim;
     private double fx, fy, aimDist, lastSeen = -1e9, lastStale = 1e9;
@@ -93,7 +104,7 @@ public abstract class TeleopLite extends OpMode {
 
     // pose history, so a camera frame uses the pose from when it was taken
     private static final int H = 32;
-    private final double[] hT = new double[H], hX = new double[H], hY = new double[H], hHead = new double[H], hDeg = new double[H];
+    private final double[] hT = new double[H], hX = new double[H], hY = new double[H], hHead = new double[H], hDeg = new double[H], hFast = new double[H];
     private int hI;
 
     @Override
@@ -171,6 +182,7 @@ public abstract class TeleopLite extends OpMode {
         readOdometry(dt);
         readPot(dt);
         hT[hI] = now; hX[hI] = x; hY[hI] = y; hHead[hI] = head; hDeg[hI] = deg;
+        hFast[hI] = Math.abs(turretVel) + Math.abs(Math.toDegrees(omega));
         hI = (hI + 1) % H;
         readCamera(now);                            // STEP 1
 
@@ -189,12 +201,17 @@ public abstract class TeleopLite extends OpMode {
         aim(dt);                                    // STEPS 2-4 -> target, rate
         double err = target - deg;
         double p = kV * rate + kD * (rate - turretVel);
-        if (Math.abs(err) <= DEADBAND_DEG || err * iSum < 0) iSum = 0;    // on target / passed it: forget
-        else iSum = Math.max(-I_MAX / kI, Math.min(I_MAX / kI, iSum + err * dt));
+        if (Math.abs(err) <= DEADBAND_DEG || err * iSum < 0) iSum = 0;              // on target / passed it
+        else if (Math.abs(turretVel - rate) < I_SLOW_DEG_S)                           // stuck: push harder
+            iSum = Math.max(-I_MAX / kI, Math.min(I_MAX / kI, iSum + err * dt));
         if (Math.abs(err) > DEADBAND_DEG) p += kP * err + Math.copySign(kS, err) + kI * iSum;
+        p *= 12.0 / volts;                                          // same push on a full or a tired battery
         p = -Math.max(-MAX_POWER, Math.min(MAX_POWER, p));         // + deg (left) = lower pot volts
         if ((potV >= Calib.V_LIMIT_MAX && p > 0) || (potV <= Calib.V_LIMIT_MIN && p < 0)) p = 0;   // end stops
-        if (!potOk || frozen) p = 0;
+        // jammed: high power but under 2 deg of motion for STUCK_MS -> motor off for STUCK_REST_MS
+        if (Math.abs(p) < STUCK_POWER || Math.abs(deg - stuckDeg) > 2) { stuckDeg = deg; stuckSince = now; }
+        else if (now - stuckSince > STUCK_MS) { restUntil = now + STUCK_REST_MS; stuckSince = now; stalls++; }
+        if (!potOk || frozen || now < restUntil) p = 0;
         turret.setPower(p);
 
         // ---------- flywheel ----------
@@ -231,13 +248,16 @@ public abstract class TeleopLite extends OpMode {
         else if (feed)        { intake.setPower(1); stagiu.setPower(1); }
         else                  { intake.setPower(gamepad1.left_bumper ? 1 : 0); stagiu.setPower(0); }
 
-        // ---------- screen ----------
+        // ---------- screen (10 times a second is enough, and keeps the loop fast) ----------
+        if (now - lastScreen < 100) return;
+        lastScreen = now;
         telemetry.addData("TURRET", fixed ? "FIXED " + fixedName : frozen ? "FROZEN (R1)" : haveAim ? "AIM" : "SCAN");
         telemetry.addData("AUTO-FIRE", autoFire ? "ON" : "OFF - hold R2");
         telemetry.addData("SHOOT", deadMan ? "L2 DEAD MAN" : r2 ? (feed ? "R2: FIRING" : "R2: waiting") : why);
         telemetry.addData("Speed", "%.0f / %.0f", fw.getVelocity(), fw.getTarget());
         telemetry.addData("Tags / dist", "%d / %.0f cm%s", tags, aimDist, SOTM ? " (virtual)" : "");
-        telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f%s", deg, target, err, potOk ? "" : "  POT BAD");
+        telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f%s%s", deg, target, err, potOk ? "" : "  POT BAD",
+                now < restUntil ? "  STUCK - resting" : stalls > 0 ? "  (stuck " + stalls + "x)" : "");
         telemetry.addData("Robot", "%.0f mm/s  %.0f deg/s%s", Math.hypot(vx, vy), Math.toDegrees(omega), odoFault ? "  ODOMETRY FAULT" : "");
         telemetry.addData("Loop", "%.1f ms   battery %.2f V", loopAvg, volts);
         telemetry.update();
@@ -319,14 +339,15 @@ public abstract class TeleopLite extends OpMode {
         double tFrame = now - stale - r.getCaptureLatency() - r.getTargetingLatency();
         int j = (hI - 1 + H) % H;
         for (int s = 0; s < H - 1 && hT[j] > tFrame; s++) j = (j - 1 + H) % H;
+        tags = t.size();
+        lastSeen = now;
+        if (haveAim && hFast[j] > FAST_DEG_S) return;              // swinging: tags count, the point stays
         double a = hHead[j] + Math.toRadians(hDeg[j]);              // turret direction on the field then
         double nx = hX[j] + c[0] * Math.cos(a) - c[1] * Math.sin(a);
         double ny = hY[j] + c[0] * Math.sin(a) + c[1] * Math.cos(a);
         if (!haveAim || Math.hypot(nx - fx, ny - fy) > JUMP_MM) { fx = nx; fy = ny; }
         else { fx += CENTER_ALPHA * (nx - fx); fy += CENTER_ALPHA * (ny - fy); }
         haveAim = true;
-        tags = t.size();
-        lastSeen = now;
     }
 
     // ===================== small helpers =====================
