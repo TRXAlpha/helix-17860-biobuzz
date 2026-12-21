@@ -65,13 +65,14 @@ public class World {
 
     public static int POT_MODE = 0;            // 0 good, 1 random spikes (bad contact), 2 dead (reads 0 V)
     public static double POT_OFFSET = 0;       // slipped pot: reads this many volts off (smoothly)
+    public static double POT_NOISE = 0.002;    // V, pot noise (1 sigma)
     public static double TURRET_FRIC = 0.08;   // turret power lost to friction (stiff turret: 0.3)
     public static double LL_TIME_ERR = 0;      // s: pictures really taken this much earlier than the Limelight says
     public static boolean TURRET_BACKWARDS = false, TURRET_JAMMED = false, ODO_FROZEN = false, ODO_FAULT = false;
     public static double potVolts(){
         if (POT_MODE == 2) return 0.0;
         if (POT_MODE == 1 && rnd.nextDouble() < 0.08) return potV + (rnd.nextBoolean() ? 1 : -1) * (0.5 + rnd.nextDouble());
-        return potV + POT_OFFSET + rnd.nextGaussian()*0.002; }
+        return potV + POT_OFFSET + rnd.nextGaussian()*POT_NOISE; }
 
     // ---- turret angle model = same pot formula as the code (assumes calibration is right) ----
     public static double V_FRONT = 0.663, V_CENTER = 1.030, V_BACK = 1.500; public static boolean LATERAL_IS_LEFT = false;
@@ -185,7 +186,7 @@ public class World {
         pend.clear(); pendR.clear(); shots = 0; shotAimMax = 0; shotPct.clear(); feedT = 0; pad = new Gamepad(); tele = new Tele(); rnd = new Random(1);
         for (Object o : dev.values()) if (o instanceof Motor) { ((Motor) o).power = 0; ((Motor) o).dir = DcMotorSimple.Direction.FORWARD; ((Motor) o).amps = 0; ((Motor) o).zpb = DcMotor.ZeroPowerBehavior.FLOAT; }
         CAMERA_BLOCKED = false;
-        POT_MODE = 0; POT_OFFSET = 0; TURRET_FRIC = 0.08; LL_TIME_ERR = 0; TURRET_JAMMED = false; TURRET_BACKWARDS = false; ODO_FROZEN = false; ODO_FAULT = false;
+        POT_MODE = 0; POT_OFFSET = 0; POT_NOISE = 0.002; TURRET_FRIC = 0.08; LL_TIME_ERR = 0; TURRET_JAMMED = false; TURRET_BACKWARDS = false; ODO_FROZEN = false; ODO_FAULT = false;
         applyFit(); vbat = VOC;
     }
 

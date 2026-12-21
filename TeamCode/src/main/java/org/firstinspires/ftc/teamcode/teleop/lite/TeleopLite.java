@@ -65,10 +65,10 @@ public abstract class TeleopLite extends OpMode {
     public static double POT_ALPHA = 0.6;          // pot smoothing (1 = none). Lower = smoother but later.
     public static double GLITCH_V = 0.4;           // pot jump bigger than this in one loop = bad reading
     public static boolean POT_CHECK = true;        // false = trust jumpy pot readings (the hard guards below stay on)
-    // HARD GUARDS (always on): turret power 0 if the pot reads outside the hard stops (unplugged / wrong port),
+    // HARD GUARDS (always on): turret power 0 if the pot has no signal (0 V / 3.3 V, same test as SAFE),
     // turret OFF until Share if it moves the WRONG WAY for its power, or gets stuck STUCK_LIMIT times.
-    public static double POT_MIN_V = 0.40, POT_MAX_V = 1.85;   // hard stops are 0.46 / 1.79 V
-    public static double WRONG_WAY_V = 0.05;                   // moved this far against the power -> OFF
+    // A pot outside the 0.46 / 1.79 V hard stops is only a WARNING: the end stops still push it back inside.
+    public static double WRONG_WAY_V = 0.08;                   // net move against the power (~12 deg) -> OFF
     public static int STUCK_LIMIT = 3;
     // ---- intake + stagiu (read in INIT: restart the OpMode after a change) ----
     // SWAP: the robot config has the "intake" and "stagiu" names on each other's motor.
@@ -103,9 +103,9 @@ public abstract class TeleopLite extends OpMode {
     // turret (deg, + = left, 0 = front)
     private double potV, deg, lastDeg, turretVel, target, rate, minDeg, maxDeg, scanDir = 1, iSum;
     private boolean potOk = true, saturated;
-    private int badLoops, stalls;
+    private int badLoops, deadLoops, wrongLoops, stalls;
     private double lastP, pushMs, pushSign;
-    private double stuckDeg, stuckSince = -1, restUntil, lastScreen, lastRaw = -1, wrongV;
+    private double stuckDeg, stuckSince = -1, restUntil, lastScreen, pushStartV;
     private String turretOff = "";                          // not empty = turret OFF until Share, and why
     // CELL
     private boolean haveAim;
@@ -176,6 +176,9 @@ public abstract class TeleopLite extends OpMode {
         telemetry.addData("Calibration", Calib.fromFile ? "loaded" : "DEFAULTS - run ROBOT CALIBRATION");
         telemetry.addData("Shot table", ShotTable.size() >= 2 ? ShotTable.size() + " points" : "none - fixed speed");
         telemetry.addData("Battery", "%.2f V", power.read());
+        double v = pot.getVoltage();
+        telemetry.addData("Pot", "%.3f V = %.0f deg  %s", v, Calib.turretDeg(v), v < 0.03 || v > 3.25 ? "NO SIGNAL: wire / port 'potTurela'"
+                : v < 0.44 || v > 1.81 ? "OUTSIDE 0.46-1.79 V: pot gear slipped?" : "OK (turn the turret by hand: it must change)");
         telemetry.update();
     }
 
@@ -220,7 +223,7 @@ public abstract class TeleopLite extends OpMode {
         if (pr[5]) fw.setOn(!fw.isOn());
         if (pr[6]) autoFire = !autoFire;
         if (pr[7]) frozen = !frozen;
-        if (gamepad1.share) { haveAim = false; tags = 0; turretOff = ""; stalls = 0; wrongV = 0; }
+        if (gamepad1.share) { haveAim = false; tags = 0; turretOff = ""; stalls = 0; wrongLoops = 0; }
 
         // ---------- turret ----------
         aim(dt);                                    // STEPS 2-4 -> target, rate
@@ -234,8 +237,8 @@ public abstract class TeleopLite extends OpMode {
         p = -Math.max(-MAX_POWER, Math.min(MAX_POWER, p));         // + deg (left) = lower pot volts
         if ((potV >= Calib.V_LIMIT_MAX && p > 0) || (potV <= Calib.V_LIMIT_MIN && p < 0)) p = 0;   // end stops
         // HARD GUARDS. Blocked -> no power, and no stuck / wrong-way counting (nothing is pushing).
-        boolean potInRange = potRaw >= POT_MIN_V && potRaw <= POT_MAX_V;
-        boolean blocked = !potOk || !potInRange || frozen || now < restUntil || !turretOff.isEmpty();
+        boolean potDead = deadLoops >= 3;                           // 0 V / 3.3 V for 3 loops: no signal
+        boolean blocked = !potOk || potDead || frozen || now < restUntil || !turretOff.isEmpty();
         if (blocked) { p = 0; stuckSince = now; stuckDeg = deg; }
         // jammed: high power but under 2 deg of motion for STUCK_MS -> rest; STUCK_LIMIT times -> OFF
         if (Math.abs(p) < STUCK_POWER || Math.abs(deg - stuckDeg) > 2) { stuckDeg = deg; stuckSince = now; }
@@ -243,13 +246,19 @@ public abstract class TeleopLite extends OpMode {
             restUntil = now + STUCK_REST_MS; stuckSince = now;
             if (++stalls >= STUCK_LIMIT) turretOff = "stuck " + stalls + "x";
         }
-        // wrong way: motor + must raise the pot volts. Moving against the power = backwards motor or bad pot.
-        // (counted only after 150 ms of the same push: braking against coasting is normal)
-        if (Math.abs(lastP) > 0.4 && Math.signum(lastP) == pushSign) pushMs += dt * 1000; else { pushMs = 0; wrongV = 0; }
-        pushSign = Math.signum(lastP);
-        if (lastRaw >= 0 && pushMs > 150) wrongV = Math.max(0, wrongV - pushSign * (potRaw - lastRaw));
-        if (wrongV > WRONG_WAY_V) { turretOff = "moved the WRONG WAY (motor direction / pot)"; p = 0; }
-        lastRaw = potRaw;
+        // wrong way: motor + must raise the pot volts. Uses the checked pot value (glitches ignored) and the NET move
+        // since the push started (+200 ms: braking against coasting is normal). 3 loops in a row -> OFF.
+        if (potOk) {
+            if (Math.abs(lastP) > 0.4 && Math.signum(lastP) == pushSign) pushMs += dt * 1000; else pushMs = 0;
+            pushSign = Math.signum(lastP);
+            if (pushMs <= 200) { pushStartV = potV; wrongLoops = 0; }
+            else if (-pushSign * (potV - pushStartV) > WRONG_WAY_V) wrongLoops++;
+            else wrongLoops = 0;
+            if (wrongLoops >= 3) {
+                turretOff = String.format("WRONG WAY: power %+.1f, pot %.2f -> %.2f V (motor direction?)", pushSign, pushStartV, potV);
+                p = 0;
+            }
+        }
         lastP = p;
         turret.setPower(p);
 
@@ -303,14 +312,14 @@ public abstract class TeleopLite extends OpMode {
         if (now - lastScreen < 100) return;
         lastScreen = now;
         telemetry.addData("TURRET", !turretOff.isEmpty() ? "OFF: " + turretOff + " - Share to retry"
-                : potRaw < POT_MIN_V || potRaw > POT_MAX_V ? String.format("OFF: pot reads %.2f V - check wire / config port", potRaw)
+                : deadLoops >= 3 ? String.format("OFF: pot reads %.2f V = NO SIGNAL (wire / port 'potTurela')", potRaw)
                 : fixed ? "FIXED " + fixedName : frozen ? "FROZEN (R1)" : haveAim ? "AIM" : "SCAN");
         telemetry.addData("AUTO-FIRE", autoFire ? "ON" : "OFF - hold R2");
         telemetry.addData("SHOOT", deadMan ? "L2 DEAD MAN" : r2 ? (feed ? "R2: FIRING" : "R2: waiting") : why);
         telemetry.addData("Speed", "%.0f / %.0f", fw.getVelocity(), fw.getTarget());
         telemetry.addData("Intake / stagiu", "%+.0f / %+.0f  (+ = in)%s", in, st, gamepad1.circle ? "  UNJAM: Circle held" : "");
         telemetry.addData("Tags / dist", "%d / %.0f cm%s", tags, aimDist, SOTM ? " (virtual)" : "");
-        telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f  pot %.3f V%s%s", deg, target, err, potRaw, potOk ? "" : "  POT BAD",
+        telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f  pot %.3f V%s%s", deg, target, err, potRaw, potOk ? (potV < 0.44 || potV > 1.81 ? "  OUTSIDE 0.46-1.79 V: pot gear slipped?" : "") : "  POT BAD (glitch)",
                 now < restUntil ? "  STUCK - resting" : stalls > 0 ? "  (stuck " + stalls + "x)" : "");
         telemetry.addData("Robot", "%.0f mm/s  %.0f deg/s%s", Math.hypot(vx, vy), Math.toDegrees(omega), odoFault ? "  ODOMETRY FAULT" : "");
         telemetry.addData("Loop", "%.1f ms   battery %.2f V", loopAvg, volts);
@@ -367,6 +376,7 @@ public abstract class TeleopLite extends OpMode {
     /** Pot -> turret angle. A big jump is ignored for 2 loops (bad contact); the 3rd time it is real. */
     private void readPot(double dt) {
         double raw = potRaw = pot.getVoltage();
+        deadLoops = raw < 0.03 || raw > 3.25 ? deadLoops + 1 : 0;
         boolean bad = POT_CHECK && (raw < 0.03 || raw > 3.25 || Math.abs(raw - potV) > GLITCH_V);
         if (bad && raw >= 0.03 && raw <= 3.25 && ++badLoops >= 3) { potV = raw; bad = false; }
         potOk = !bad;
