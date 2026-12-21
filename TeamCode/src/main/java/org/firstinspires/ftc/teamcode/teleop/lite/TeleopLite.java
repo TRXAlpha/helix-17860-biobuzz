@@ -64,6 +64,7 @@ public abstract class TeleopLite extends OpMode {
     public static double STUCK_POWER = 0.6, STUCK_MS = 700, STUCK_REST_MS = 500;   // jammed: rest the motor
     public static double POT_ALPHA = 0.6;          // pot smoothing (1 = none). Lower = smoother but later.
     public static double GLITCH_V = 0.4;           // pot jump bigger than this in one loop = bad reading
+    public static boolean POT_CHECK = false;       // false = trust every pot reading (no POT BAD, turret never stops for it)
     // ---- intake + stagiu (read in INIT: restart the OpMode after a change) ----
     // SWAP: the robot config has the "intake" and "stagiu" names on each other's motor.
     // REVERSED: that motor still runs the wrong way. + = balls IN / UP.
@@ -286,7 +287,7 @@ public abstract class TeleopLite extends OpMode {
         telemetry.addData("Speed", "%.0f / %.0f", fw.getVelocity(), fw.getTarget());
         telemetry.addData("Intake / stagiu", "%+.0f / %+.0f  (+ = in)%s", in, st, gamepad1.circle ? "  UNJAM: Circle held" : "");
         telemetry.addData("Tags / dist", "%d / %.0f cm%s", tags, aimDist, SOTM ? " (virtual)" : "");
-        telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f%s%s", deg, target, err, potOk ? "" : "  POT BAD",
+        telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f  pot %.3f V%s%s", deg, target, err, potRaw, potOk ? "" : "  POT BAD",
                 now < restUntil ? "  STUCK - resting" : stalls > 0 ? "  (stuck " + stalls + "x)" : "");
         telemetry.addData("Robot", "%.0f mm/s  %.0f deg/s%s", Math.hypot(vx, vy), Math.toDegrees(omega), odoFault ? "  ODOMETRY FAULT" : "");
         telemetry.addData("Loop", "%.1f ms   battery %.2f V", loopAvg, volts);
@@ -343,7 +344,7 @@ public abstract class TeleopLite extends OpMode {
     /** Pot -> turret angle. A big jump is ignored for 2 loops (bad contact); the 3rd time it is real. */
     private void readPot(double dt) {
         double raw = potRaw = pot.getVoltage();
-        boolean bad = raw < 0.03 || raw > 3.25 || Math.abs(raw - potV) > GLITCH_V;
+        boolean bad = POT_CHECK && (raw < 0.03 || raw > 3.25 || Math.abs(raw - potV) > GLITCH_V);
         if (bad && raw >= 0.03 && raw <= 3.25 && ++badLoops >= 3) { potV = raw; bad = false; }
         potOk = !bad;
         if (bad) return;
