@@ -64,6 +64,8 @@ public abstract class TeleopLite extends OpMode {
     public static double STUCK_POWER = 0.6, STUCK_MS = 700, STUCK_REST_MS = 500;   // jammed: rest the motor
     public static double POT_ALPHA = 0.6;          // pot smoothing (1 = none). Lower = smoother but later.
     public static double GLITCH_V = 0.4;           // pot jump bigger than this in one loop = bad reading
+    // ---- intake + stagiu: + = balls IN / UP. Wrong way on the robot? Flip here (Dashboard), no rewiring ----
+    public static boolean INTAKE_REVERSED = false, STAGIU_REVERSED = false;
     // ---- vision ----
     public static int PIPELINE = 2;
     public static double LOST_MS = 300, CENTER_ALPHA = 0.5, JUMP_MM = 400, SCAN_DEG_S = 60;
@@ -258,8 +260,8 @@ public abstract class TeleopLite extends OpMode {
         else if (deadMan)     { in = feed || gamepad1.left_bumper ? 1 : 0; st = 1; }
         else if (feed)        { in = 1; st = 1; }
         else                  { in = gamepad1.left_bumper ? 1 : 0; st = 0; }
-        intake.setPower(in);
-        stagiu.setPower(st);
+        intake.setPower(INTAKE_REVERSED ? -in : in);
+        stagiu.setPower(STAGIU_REVERSED ? -st : st);
 
         // ---------- match log ----------
         boolean[] b = {gamepad1.touchpad, gamepad1.dpad_up, gamepad1.dpad_down, gamepad1.dpad_left, gamepad1.dpad_right,
@@ -277,6 +279,7 @@ public abstract class TeleopLite extends OpMode {
         telemetry.addData("AUTO-FIRE", autoFire ? "ON" : "OFF - hold R2");
         telemetry.addData("SHOOT", deadMan ? "L2 DEAD MAN" : r2 ? (feed ? "R2: FIRING" : "R2: waiting") : why);
         telemetry.addData("Speed", "%.0f / %.0f", fw.getVelocity(), fw.getTarget());
+        telemetry.addData("Intake / stagiu", "%+.0f / %+.0f  (+ = in)%s", in, st, gamepad1.circle ? "  UNJAM: Circle held" : "");
         telemetry.addData("Tags / dist", "%d / %.0f cm%s", tags, aimDist, SOTM ? " (virtual)" : "");
         telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f%s%s", deg, target, err, potOk ? "" : "  POT BAD",
                 now < restUntil ? "  STUCK - resting" : stalls > 0 ? "  (stuck " + stalls + "x)" : "");
