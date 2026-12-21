@@ -80,7 +80,12 @@ public abstract class TeleopLite extends OpMode {
     public static boolean SWAP_INTAKE_STAGIU = true, INTAKE_REVERSED = false, STAGIU_REVERSED = false;
     // ---- vision ----
     public static int PIPELINE = 2;
-    public static double LOST_MS = 300, CENTER_ALPHA = 0.5, JUMP_MM = 400, SCAN_DEG_S = 60;
+    public static double LOST_MS = 300, SCAN_DEG_S = 60;
+    // The CELL does not move on the field: its point = MEDIAN of the last CELL_FRAMES frames (bad frames drop out,
+    // up to 2 of 5). The same tag cluster is kept while any of its tags is seen (no jumping to the other CELL).
+    public static int CELL_FRAMES = 5;
+    // ODOMETRY FROZEN: pose did not change while the drive pushed for ODO_FROZEN_MS -> warn (fix the Pinpoint wiring).
+    public static double ODO_FROZEN_MS = 400, MAX_ROBOT_MM_S = 3000;
     public static double FAST_DEG_S = 90;          // turret/robot turning faster: frame timing errors are too big
     // ---- shooting ----
     public static double AIM_TOL_DEG = 3, AIM_SETTLE_MS = 100, SPEED_DEADBAND = 10;
@@ -103,7 +108,10 @@ public abstract class TeleopLite extends OpMode {
 
     // robot (field frame: mm, rad, mm/s)
     private double x, y, head, omega, vx, vy, lastX, lastY;
-    private boolean odoFault;
+    private boolean odoFault, odoFrozen, odoFirst = true;
+    private double odoStillSince = -1, lastDrive;
+    private int cellBase = -1, nPts;
+    private final double[] ptX = new double[9], ptY = new double[9];
     // turret (deg, + = left, 0 = front)
     private double potV, deg, lastDeg, turretVel, target, rate, minDeg, maxDeg, scanDir = 1, iSum;
     private boolean potOk = true, saturated, holding;
@@ -125,7 +133,7 @@ public abstract class TeleopLite extends OpMode {
     private double potRaw, camF, camL, camStale;
     private boolean camFrame;
     public static final String LOG_COLUMNS = "t,dt,volts,lsy,rsx,lt,rt,btn,x,y,head,potRaw,deg,target,rate,err,turretP,"
-            + "driveL,driveR,flyVelD,flyVelS,flyTarget,flyP,intakeP,stagiuP,frame,camStale,tags,camF,camL,fx,fy,vx,vy,flags";
+            + "driveL,driveR,flyVelD,flyVelS,flyTarget,flyP,intakeP,stagiuP,frame,camStale,tags,camF,camL,fx,fy,vx,vy,flags,cell";
 
     // pose history, so a camera frame uses the pose from when it was taken
     private static final int H = 32;
@@ -209,6 +217,7 @@ public abstract class TeleopLite extends OpMode {
         double[] d = power.drive((fwd + turn) / m, (fwd - turn) / m, dt);
         stanga.setPower(d[0]);
         dreapta.setPower(d[1]);
+        lastDrive = Math.max(Math.abs(d[0]), Math.abs(d[1]));
 
         // ---------- sensors ----------
         readOdometry(dt);
@@ -227,7 +236,7 @@ public abstract class TeleopLite extends OpMode {
         if (pr[5]) fw.setOn(!fw.isOn());
         if (pr[6]) autoFire = !autoFire;
         if (pr[7]) frozen = !frozen;
-        if (gamepad1.share) { haveAim = false; tags = 0; turretOff = ""; stalls = 0; wrongLoops = 0; }
+        if (gamepad1.share) { haveAim = false; cellBase = -1; nPts = 0; tags = 0; turretOff = ""; stalls = 0; wrongLoops = 0; }
 
         // ---------- turret ----------
         aim(dt);                                    // STEPS 2-4 -> target, rate
@@ -310,10 +319,11 @@ public abstract class TeleopLite extends OpMode {
         boolean[] b = {gamepad1.touchpad, gamepad1.dpad_up, gamepad1.dpad_down, gamepad1.dpad_left, gamepad1.dpad_right,
                 gamepad1.square, gamepad1.triangle, gamepad1.right_bumper, gamepad1.share, gamepad1.circle,
                 gamepad1.left_bumper, gamepad1.cross};
-        boolean[] f = {fw.isOn(), frozen, fixed, haveAim, steady, fw.isAtSpeed(), saturated, feed, autoFire, potOk, now < restUntil};
+        boolean[] f = {fw.isOn(), frozen, fixed, haveAim, steady, fw.isAtSpeed(), saturated, feed, autoFire, potOk, now < restUntil,
+                odoFault, odoFrozen, holding};
         log.row(now, dt, volts, gamepad1.left_stick_y, gamepad1.right_stick_x, gamepad1.left_trigger, gamepad1.right_trigger,
                 bits(b), x, y, head, potRaw, deg, target, rate, err, p, d[0], d[1], fw.getVelD(), fw.getVelS(),
-                fw.getTarget(), fw.getPower(), in, st, camFrame ? 1 : 0, camStale, tags, camF, camL, fx, fy, vx, vy, bits(f));
+                fw.getTarget(), fw.getPower(), in, st, camFrame ? 1 : 0, camStale, tags, camF, camL, fx, fy, vx, vy, bits(f), cellBase);
 
         // ---------- screen (10 times a second is enough, and keeps the loop fast) ----------
         if (now - lastScreen < 100) return;
@@ -328,7 +338,7 @@ public abstract class TeleopLite extends OpMode {
         telemetry.addData("Tags / dist", "%d / %.0f cm%s", tags, aimDist, SOTM ? " (virtual)" : "");
         telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f  pot %.3f V%s%s", deg, target, err, potRaw, potOk ? (potV < 0.44 || potV > 1.81 ? "  OUTSIDE 0.46-1.79 V: pot gear slipped?" : "") : "  POT BAD (glitch)",
                 now < restUntil ? "  STUCK - resting" : stalls > 0 ? "  (stuck " + stalls + "x)" : "");
-        telemetry.addData("Robot", "%.0f mm/s  %.0f deg/s%s", Math.hypot(vx, vy), Math.toDegrees(omega), odoFault ? "  ODOMETRY FAULT" : "");
+        telemetry.addData("Robot", "%.0f mm/s  %.0f deg/s%s", Math.hypot(vx, vy), Math.toDegrees(omega), odoFault ? "  ODOMETRY FAULT" : odoFrozen ? "  ODOMETRY FROZEN: check Pinpoint wire, restart robot" : "");
         telemetry.addData("Loop", "%.1f ms   battery %.2f V", loopAvg, volts);
         telemetry.addData("Log", log == null || log.file.isEmpty() ? "NOT WRITING" : log.file);
         telemetry.update();
@@ -371,12 +381,23 @@ public abstract class TeleopLite extends OpMode {
         x = pose.getX(DistanceUnit.MM);
         y = pose.getY(DistanceUnit.MM);
         double h = pose.getHeading(AngleUnit.RADIANS);
-        omega = AngleUnit.normalizeRadians(h - head) / dt;        // own rate: same source as the pose
+        if (odoFirst) { head = h; lastX = x; lastY = y; odoFirst = false; }   // no fake speed from the old pose
+        double w = AngleUnit.normalizeRadians(h - head) / dt, ux = (x - lastX) / dt, uy = (y - lastY) / dt;
+        boolean same = x == lastX && y == lastY && h == head;
         head = h;
-        vx += VEL_ALPHA * ((x - lastX) / dt - vx);
-        vy += VEL_ALPHA * ((y - lastY) / dt - vy);
         lastX = x;
         lastY = y;
+        if (Math.hypot(ux, uy) < MAX_ROBOT_MM_S) {                   // faster than the robot can go = bad read
+            omega = w;                                                // own rate: same source as the pose
+            vx += VEL_ALPHA * (ux - vx);
+            vy += VEL_ALPHA * (uy - vy);
+        }
+        // frozen: the drive pushes but the pose does not change at all (Pinpoint not answering / pods unplugged)
+        double now = clock.milliseconds();
+        if (!same || lastDrive < 0.3) odoStillSince = now;
+        else if (now - odoStillSince > ODO_FROZEN_MS) odoFrozen = true;
+        if (!same) odoFrozen = false;
+        if (odoFrozen) { vx = vy = omega = 0; }
         GoBildaPinpointDriver.DeviceStatus s = odo.getDeviceStatus();
         odoFault = s.name().startsWith("FAULT");
     }
@@ -406,7 +427,9 @@ public abstract class TeleopLite extends OpMode {
         boolean fresh = stale < lastStale;                          // staleness drops on a new frame
         lastStale = stale;
         if (!fresh || !r.isValid()) return;
-        List<CellVision.Tag> t = CellVision.tags(r, red() ? new int[]{30, 34} : new int[]{38, 42});
+        int[] bases = red() ? new int[]{30, 34} : new int[]{38, 42};
+        List<CellVision.Tag> t = cellBase >= 0 ? CellVision.tags(r, cellBase) : new java.util.ArrayList<>();
+        if (t.isEmpty()) t = CellVision.tags(r, bases);             // our cluster not seen: the one with most tags
         double[] c = CellVision.center(t, Calib.CAM_PITCH_DEG, Calib.DIST_SCALE);
         if (c == null || !potOk) return;
         double tFrame = now - stale - r.getCaptureLatency() - r.getTargetingLatency();
@@ -415,12 +438,19 @@ public abstract class TeleopLite extends OpMode {
         for (int s = 0; s < H - 1 && hT[j] > tFrame; s++) j = (j - 1 + H) % H;
         tags = t.size();
         lastSeen = now;
+        int base = t.get(0).base;
         if (haveAim && hFast[j] > FAST_DEG_S) return;              // swinging: tags count, the point stays
         double a = hHead[j] + Math.toRadians(hDeg[j]);              // turret direction on the field then
         double nx = hX[j] + c[0] * Math.cos(a) - c[1] * Math.sin(a);
         double ny = hY[j] + c[0] * Math.sin(a) + c[1] * Math.cos(a);
-        if (!haveAim || Math.hypot(nx - fx, ny - fy) > JUMP_MM) { fx = nx; fy = ny; }
-        else { fx += CENTER_ALPHA * (nx - fx); fy += CENTER_ALPHA * (ny - fy); }
+        if (!haveAim || base != cellBase) nPts = 0;                   // new CELL: start the list again
+        int k = Math.max(1, Math.min(9, CELL_FRAMES));
+        if (nPts < k) nPts++;
+        for (int i = nPts - 1; i > 0; i--) { ptX[i] = ptX[i - 1]; ptY[i] = ptY[i - 1]; }   // newest first
+        ptX[0] = nx; ptY[0] = ny;
+        fx = median(ptX, nPts);
+        fy = median(ptY, nPts);
+        cellBase = base;
         haveAim = true;
     }
 
@@ -438,6 +468,12 @@ public abstract class TeleopLite extends OpMode {
             if (out < bestOut) { bestOut = out; best = clampDeg(a); }
         }
         return best;
+    }
+
+    private static double median(double[] a, int n) {
+        double[] s = java.util.Arrays.copyOf(a, n);
+        java.util.Arrays.sort(s);
+        return n % 2 == 1 ? s[n / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
     }
 
     private static int bits(boolean[] b) { int v = 0; for (int i = 0; i < b.length; i++) if (b[i]) v |= 1 << i; return v; }

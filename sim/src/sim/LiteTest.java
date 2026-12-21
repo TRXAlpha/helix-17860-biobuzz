@@ -244,6 +244,37 @@ public class LiteTest {
             check("flywheel READY over 70 % of the time, overshoot under 3 %", ready / k > 0.7 && over < 0.03);
         }
 
+        System.out.println("\n=== 12. BAD CAMERA FRAMES: 15 % of frames wrong (6 deg, 25 % range), standing still. The TARGET must not jump ===");
+        int[] jumpsBy = new int[2];
+        for (int q = 0; q < 2; q++) {
+            int keep = TeleopLite.CELL_FRAMES; TeleopLite.CELL_FRAMES = q == 0 ? 1 : keep;
+            int jumps = 0;
+            for (long seed = 1; seed <= 4; seed++) {
+                place(0, -150, 110, 0.9); World.rnd = new java.util.Random(seed);
+                final double[] last = {Double.NaN}; final int[] jm = {0};
+                run(TeleopLiteBlue::new, 8, 3, t -> {
+                    World.BAD_FRAMES = 0.15;
+                    if (t < 3) return;
+                    String v = tl("Turret"); int ia = v.indexOf("-> ");
+                    if (ia < 0) return;
+                    double tg = Double.parseDouble(v.substring(ia + 3, v.indexOf(" deg")).trim());
+                    if (!Double.isNaN(last[0]) && Math.abs(tg - last[0]) > 1) jm[0]++;
+                    last[0] = tg;
+                });
+                jumps += jm[0];
+            }
+            TeleopLite.CELL_FRAMES = keep; jumpsBy[q] = jumps;
+            System.out.printf("   CELL_FRAMES %d: target jumps over 1 deg in 4 x 5 s: %d%n", q == 0 ? 1 : keep, jumps);
+        }
+        check("bad frames: median filter cuts target jumps to under a quarter", jumpsBy[1] * 4 < Math.max(1, jumpsBy[0]));
+
+        System.out.println("\n=== 13. ODOMETRY FROZEN while driving: must be shown on the screen ===");
+        place(0, -150, 90, 0.663);
+        run(TeleopLiteBlue::new, 5, 99, t -> { World.ODO_FROZEN = t > 2; World.pad.left_stick_y = (float) (t > 1 ? -0.5 : 0); });
+        World.pad.left_stick_y = 0;
+        System.out.printf("   screen Robot: %s%n", tl("Robot"));
+        check("frozen odometry shown", tl("Robot").contains("FROZEN"));
+
         System.out.println(fails == 0 ? "\nALL PASS" : "\n" + fails + " FAIL");
     }
 }
