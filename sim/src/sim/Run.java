@@ -5,8 +5,7 @@ import com.qualcomm.robotcore.hardware.Gamepad;
 import org.firstinspires.ftc.teamcode.Calib;
 import org.firstinspires.ftc.teamcode.Flywheel;
 import org.firstinspires.ftc.teamcode.Power;
-import org.firstinspires.ftc.teamcode.teleop.TeleopAutoAimBlue;
-import org.firstinspires.ftc.teamcode.teleop.TeleopAutoAimRed;
+import org.firstinspires.ftc.teamcode.teleop.safe.TeleopSafeRed;
 import org.firstinspires.ftc.teamcode.teleop.safe.TeleopSafeBlue;
 import org.firstinspires.ftc.teamcode.tuning.RobotCalibration;
 
@@ -129,7 +128,7 @@ public class Run {
         // B1: hive 35 deg right at 150 cm, turret forward. Triangle = auto-fire on.
         World.reset(); World.RBAT = 0.05; place(0, -150, 90 + 35, 0.663);
         final double[] maxTarget = {0}, minTarget = {1e9};
-        run(TeleopAutoAimBlue::new, 7, (t, op) -> World.pad.triangle = at(t, 0.2), op -> {
+        run(TeleopSafeBlue::new, 7, (t, op) -> World.pad.triangle = at(t, 0.2), op -> {
             if (World.t - run0 < 0.1) return;                    // first loop: dt = 0, returns early
             double tg = fwTarget(op); maxTarget[0] = Math.max(maxTarget[0], tg); minTarget[0] = Math.min(minTarget[0], tg); });
         System.out.printf("   B1 auto-fire: shots %d, worst aim at a shot %.2f deg, speed at shots %s, dist %s%n", World.shots, World.shotAimMax, pct(), tl("Tags / dist (cam)"));
@@ -137,17 +136,17 @@ public class Run {
 
         // B2: auto-fire OFF -> no shots; R2 -> shots
         World.reset(); place(0, -150, 90 + 35, 0.663);
-        run(TeleopAutoAimBlue::new, 4, (t, op) -> {}, null);
+        run(TeleopSafeBlue::new, 4, (t, op) -> {}, null);
         int noFire = World.shots;
         World.reset(); place(0, -150, 90 + 35, 0.663);
-        run(TeleopAutoAimBlue::new, 5, (t, op) -> World.pad.right_trigger = t > 3 ? 1 : 0, null);
+        run(TeleopSafeBlue::new, 5, (t, op) -> World.pad.right_trigger = t > 3 ? 1 : 0, null);
         System.out.printf("   B2 auto-fire OFF: shots %d (want 0); R2 held: shots %d, worst aim %.2f%n", noFire, World.shots, World.shotAimMax);
         check("no shots without R2 when auto-fire is OFF; R2 shoots on target", noFire == 0 && World.shots > 0 && World.shotAimMax < 4);
 
         // B3: touchpad -> FIXED FRONT; auto-fire ON must NOT fire; R2 fires; touchpad again -> AIM
         World.reset(); place(0, -150, 90 + 35, 0.663);
         final double[] potAt = {0}; final int[] shotsFixedAuto = {0}, shotsFixedR2 = {0};
-        run(TeleopAutoAimBlue::new, 9, (t, op) -> {
+        run(TeleopSafeBlue::new, 9, (t, op) -> {
             World.pad.triangle = at(t, 0.2);                       // auto-fire ON
             World.pad.touchpad = at(t, 3.0, 7.0);                  // AIM -> FIXED FRONT ... -> AIM
             World.pad.right_trigger = t > 5.0 && t < 6.5 ? 1 : 0;  // R2 in FIXED
@@ -167,7 +166,7 @@ public class Run {
         for (int k = 0; k < 4; k++) {
             final int kk = k;
             World.reset(); place(0, -150, 90 + 35, 1.03);
-            run(TeleopAutoAimBlue::new, 3.5, (t, op) -> {
+            run(TeleopSafeBlue::new, 3.5, (t, op) -> {
                 World.pad.dpad_up = kk == 0 && at(t, 0.3); World.pad.dpad_down = kk == 1 && at(t, 0.3);
                 World.pad.dpad_left = kk == 2 && at(t, 0.3); World.pad.dpad_right = kk == 3 && at(t, 0.3);
             }, null);
@@ -178,7 +177,7 @@ public class Run {
         // B5: camera blocked, drive + turn: odometry keeps the aim
         World.reset(); place(0, -150, 90, 0.663);
         final double[] maxErr = {0};
-        run(TeleopAutoAimBlue::new, 6, (t, op) -> {
+        run(TeleopSafeBlue::new, 6, (t, op) -> {
             World.CAMERA_BLOCKED = t > 1.5;
             World.pad.left_stick_y = (float) (t > 1.6 && t < 2.4 ? 0.6 : 0);
             World.pad.right_stick_x = (float) (t > 2.6 && t < 3.4 ? -0.4 : 0);   // turn left: hive stays on the reachable side
@@ -188,10 +187,10 @@ public class Run {
 
         // B6: RED teleop: red tags -> shoots; only blue tags in view -> never shoots
         World.reset(); World.FIRST_TAG = 34; World.OTHER_TAGS = new int[]{30, 38, 42}; place(0, -150, 90 + 35, 0.663);
-        run(TeleopAutoAimRed::new, 6, (t, op) -> World.pad.triangle = at(t, 0.2), null);
+        run(TeleopSafeRed::new, 6, (t, op) -> World.pad.triangle = at(t, 0.2), null);
         int redShots = World.shots;
         World.reset(); World.FIRST_TAG = 38; World.OTHER_TAGS = new int[]{}; place(0, -150, 90 + 35, 0.663);
-        run(TeleopAutoAimRed::new, 6, (t, op) -> World.pad.triangle = at(t, 0.2), null);
+        run(TeleopSafeRed::new, 6, (t, op) -> World.pad.triangle = at(t, 0.2), null);
         System.out.printf("   B6 RED teleop: red cell shots %d (want >0), only blue cell in view shots %d (want 0)%n", redShots, World.shots);
         check("RED teleop aims at red cells only", redShots > 0 && World.shots == 0);
         World.FIRST_TAG = 38; World.OTHER_TAGS = new int[]{30, 34, 42};
@@ -203,7 +202,7 @@ public class Run {
             for (long seed = 1; seed <= 8; seed++) {
                 World.reset(); World.rnd = new java.util.Random(seed); place(0, -150, 90 + 25, 0.663);
                 final double[] errAfter = {0};
-                run(TeleopAutoAimBlue::new, 8, (t, op) -> { World.POT_MODE = 1; World.pad.right_trigger = t > 4 ? 1 : 0; },
+                run(TeleopSafeBlue::new, 8, (t, op) -> { World.POT_MODE = 1; World.pad.right_trigger = t > 4 ? 1 : 0; },
                     op -> { if (World.t > run0 + 3) errAfter[0] = Math.max(errAfter[0], Math.abs(World.aimErr())); });
                 if (World.shotAimMax > 3) badRuns++;
                 worst = Math.max(worst, World.shotAimMax); swing = Math.max(swing, errAfter[0]); shotsAll += World.shots;
@@ -214,7 +213,7 @@ public class Run {
         {   // DEAD pot, tags visible
             World.reset(); place(0, -150, 90 + 25, 0.663);
             final double[] errAfter = {0};
-            run(TeleopAutoAimBlue::new, 8, (t, op) -> { World.POT_MODE = 2; World.pad.right_trigger = t > 4 ? 1 : 0; },
+            run(TeleopSafeBlue::new, 8, (t, op) -> { World.POT_MODE = 2; World.pad.right_trigger = t > 4 ? 1 : 0; },
                 op -> { if (World.t > run0 + 3) errAfter[0] = Math.max(errAfter[0], Math.abs(World.aimErr())); });
             System.out.printf("   DEAD pot, tags visible: aim error after 3 s max %.2f deg, R2 shots %d (worst aim %.2f), screen: %s%n",
                     errAfter[0], World.shots, World.shotAimMax, tl("Turret aim"));
@@ -222,7 +221,7 @@ public class Run {
         }
         World.reset(); place(0, -150, 90, 0.663);
         final double[] moved = {0}; final double[] pot0 = {World.potV};
-        run(TeleopAutoAimBlue::new, 3, (t, op) -> { World.POT_MODE = 2; World.CAMERA_BLOCKED = true; },
+        run(TeleopSafeBlue::new, 3, (t, op) -> { World.POT_MODE = 2; World.CAMERA_BLOCKED = true; },
             op -> moved[0] = Math.max(moved[0], Math.abs(World.potV - pot0[0])));
         System.out.printf("   DEAD pot, no tags: turret moved %.3f V (want ~0), screen: %s%n", moved[0], tl("Turret aim"));
         check("dead pot + no tags: turret holds still", moved[0] < 0.02);
@@ -306,7 +305,7 @@ public class Run {
         // T: fixed spot -> AIM with a stiff turret (friction 0.3) and camera timing 40 ms off (both teleops)
         for (int k = 0; k < 2; k++) {
             World.reset(); place(0, -150, 90 + 25, 0.663);
-            run(k == 0 ? TeleopSafeBlue::new : TeleopAutoAimBlue::new, 14, (t, op) -> {
+            run(k == 0 ? TeleopSafeBlue::new : TeleopSafeBlue::new, 14, (t, op) -> {
                 World.LL_TIME_ERR = -0.04; World.TURRET_FRIC = 0.30;
                 World.pad.dpad_down = t > 3 && t < 3.1; World.pad.touchpad = t > 6 && t < 6.1; }, null);
             System.out.printf("   T %s: BACK spot -> AIM, stiff turret: final aim error %.2f deg (%s)%n", k == 0 ? "SAFE" : "AUTO-AIM", World.aimErr(), tl("Turret aim"));
@@ -342,7 +341,7 @@ public class Run {
                 World.reset(); World.RBAT = rb; place(0, -150, 90, 0.663);
                 Power.V_FLOOR = on ? 9.0 : 0.0;
                 final double[] lowV = {99}, maxCut = {0}; final double[] dist = {0}; final int[] cutLoops = {0}, loops = {0};
-                run(TeleopAutoAimBlue::new, 6, (t, op) -> World.pad.left_stick_y = (float) (t > 1 ? (((int) (t / 0.4)) % 2 == 0 ? 1 : -1) : 0),
+                run(TeleopSafeBlue::new, 6, (t, op) -> World.pad.left_stick_y = (float) (t > 1 ? (((int) (t / 0.4)) % 2 == 0 ? 1 : -1) : 0),
                     op -> { learnedR = ohmsOf(op); if (World.t > run0 + 1) { lowV[0] = Math.min(lowV[0], World.vbat); maxCut[0] = Math.max(maxCut[0], cutOf(op)); loops[0]++; if (cutOf(op) > 0.05) cutLoops[0]++; dist[0] += Math.abs(World.v) * LOOP; } });
                 System.out.printf("   battery %.2f ohm (file says 0.05), limiter %-3s: lowest %.2f V, max cut %3.0f %% (%d of %d loops), driven %.0f cm, learned R %.0f mOhm%n",
                         rb, on ? "ON" : "OFF", lowV[0], maxCut[0] * 100, cutLoops[0], loops[0], dist[0] / 10, learnedR * 1000);
@@ -370,6 +369,10 @@ public class Run {
             run(mk.get(k), 9, (t, op) -> {}, op -> flyMax[0] = Math.max(flyMax[0], World.fly));
             System.out.printf("   D %-13s (tag %d): flywheel max %.0f, shots %d, speed at shots %s, worst aim %.2f deg, state %s%n",
                     autos[k][0], tag, flyMax[0], World.shots, pct(), World.shotAimMax, tl("state"));
+            if (k == 2) {   // RED tilt jos is now "auto starlight" (commit 10f2667): drive only, no shots
+                check(autos[k][0] + ": drive only (auto starlight), no shots, DONE", World.shots == 0 && tl("state").equals("DONE"));
+                continue;
+            }
             check(autos[k][0] + ": shoots at SHOT_SPEED on its own cell, then moves on", World.shots > 0 && minPct() > 98.5
                     && World.shotAimMax < 4 && !tl("state").equals("SHOOT") && !tl("state").equals("WAIT_TAGS"));
         }
