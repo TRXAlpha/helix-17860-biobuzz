@@ -275,6 +275,28 @@ public class LiteTest {
         System.out.printf("   screen Robot: %s%n", tl("Robot"));
         check("frozen odometry shown", tl("Robot").contains("FROZEN"));
 
+        System.out.println("\n=== 14. CELL IN THE DEAD ZONE, near its middle, wobbling +/-20 deg. The turret must NOT slam end to end ===");
+        try {
+            TeleopLite op = new TeleopLiteBlue();
+            java.lang.reflect.Method rm = TeleopLite.class.getDeclaredMethod("reachable", double.class); rm.setAccessible(true);
+            java.lang.reflect.Field fmin = TeleopLite.class.getDeclaredField("minDeg"), fmax = TeleopLite.class.getDeclaredField("maxDeg"),
+                    fdeg = TeleopLite.class.getDeclaredField("deg");
+            fmin.setAccessible(true); fmax.setAccessible(true); fdeg.setAccessible(true);
+            double dLo = -201.5, dHi = 56.3, mid = dHi + (360 - (dHi - dLo)) / 2;
+            fmin.set(op, dLo); fmax.set(op, dHi); fdeg.set(op, dHi);
+            int slams = 0;
+            for (int i = 0; i < 200; i++) {
+                double want = org.firstinspires.ftc.robotcore.external.navigation.AngleUnit.normalizeDegrees(mid + 20 * Math.sin(i * 0.3));
+                double tg = (double) rm.invoke(op, want), d = (double) fdeg.get(op);
+                if (Math.abs(tg - d) > 150) slams++;
+                fdeg.set(op, tg);                                  // turret gets there
+            }
+            fdeg.set(op, dHi);
+            double far = (double) rm.invoke(op, org.firstinspires.ftc.robotcore.external.navigation.AngleUnit.normalizeDegrees(dLo - 5));
+            System.out.printf("   end-to-end slams in 200 wobbles: %d | CELL 5 deg past the other end -> target %.1f%n", slams, far);
+            check("no slams while wobbling at the middle, but goes to the other end when the CELL is clearly there", slams == 0 && Math.abs(far - dLo) < 0.1);
+        } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+
         System.out.println(fails == 0 ? "\nALL PASS" : "\n" + fails + " FAIL");
     }
 }
