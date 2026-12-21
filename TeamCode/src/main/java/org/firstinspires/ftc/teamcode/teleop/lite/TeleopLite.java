@@ -19,6 +19,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.teamcode.Calib;
 import org.firstinspires.ftc.teamcode.CellVision;
 import org.firstinspires.ftc.teamcode.Flywheel;
+import org.firstinspires.ftc.teamcode.MatchLog;
 import org.firstinspires.ftc.teamcode.Power;
 import org.firstinspires.ftc.teamcode.ShotTable;
 
@@ -43,6 +44,8 @@ import java.util.List;
  *   3. kP: raise until a big error overshoots, then take 30 % off. kD: raise if it wobbles.
  *   4. kI: raise if it stops 1-3 deg short. Lower if it creeps past.
  *   5. TOF: film shots in slow motion, ball flight time at 2 distances -> TOF_S, TOF_S_PER_M.
+ *
+ * MATCH LOG: every loop goes to FIRST/matchlogs/ (MatchLog). sim/fit.sh fits the sim to it and replays it.
  *
  * DRIVER (PS5):
  *   Left stick Y + right stick X  drive        L1 hold   intake         Circle hold  unjam
@@ -101,6 +104,12 @@ public abstract class TeleopLite extends OpMode {
     private String fixedName = "";
     private double fixedV, lastMs, onSince = -1, loopAvg;
     private final boolean[] prev = new boolean[8];
+    // match log (sim/fit.sh reads it): raw inputs + raw outputs, one row per loop
+    private MatchLog log;
+    private double potRaw, camF, camL, camStale;
+    private boolean camFrame;
+    public static final String LOG_COLUMNS = "t,dt,volts,lsy,rsx,lt,rt,btn,x,y,head,potRaw,deg,target,rate,err,turretP,"
+            + "driveL,driveR,flyVelD,flyVelS,flyTarget,flyP,intakeP,stagiuP,frame,camStale,tags,camF,camL,fx,fy,vx,vy,flags";
 
     // pose history, so a camera frame uses the pose from when it was taken
     private static final int H = 32;
@@ -160,6 +169,7 @@ public abstract class TeleopLite extends OpMode {
         fw.setOn(true);
         presses();                                  // buttons held from INIT do not count
         clock.reset();
+        log = new MatchLog(red() ? "lite_red" : "lite_blue", LOG_COLUMNS);
     }
 
     @Override
@@ -243,10 +253,22 @@ public abstract class TeleopLite extends OpMode {
 
         // ---------- intake + stagiu ----------
         boolean deadMan = gamepad1.left_trigger > 0.5;
-        if (gamepad1.circle)  { intake.setPower(-1); stagiu.setPower(-1); }
-        else if (deadMan)     { intake.setPower(feed || gamepad1.left_bumper ? 1 : 0); stagiu.setPower(1); }
-        else if (feed)        { intake.setPower(1); stagiu.setPower(1); }
-        else                  { intake.setPower(gamepad1.left_bumper ? 1 : 0); stagiu.setPower(0); }
+        double in, st;
+        if (gamepad1.circle)  { in = -1; st = -1; }
+        else if (deadMan)     { in = feed || gamepad1.left_bumper ? 1 : 0; st = 1; }
+        else if (feed)        { in = 1; st = 1; }
+        else                  { in = gamepad1.left_bumper ? 1 : 0; st = 0; }
+        intake.setPower(in);
+        stagiu.setPower(st);
+
+        // ---------- match log ----------
+        boolean[] b = {gamepad1.touchpad, gamepad1.dpad_up, gamepad1.dpad_down, gamepad1.dpad_left, gamepad1.dpad_right,
+                gamepad1.square, gamepad1.triangle, gamepad1.right_bumper, gamepad1.share, gamepad1.circle,
+                gamepad1.left_bumper, gamepad1.cross};
+        boolean[] f = {fw.isOn(), frozen, fixed, haveAim, steady, fw.isAtSpeed(), saturated, feed, autoFire, potOk, now < restUntil};
+        log.row(now, dt, volts, gamepad1.left_stick_y, gamepad1.right_stick_x, gamepad1.left_trigger, gamepad1.right_trigger,
+                bits(b), x, y, head, potRaw, deg, target, rate, err, p, d[0], d[1], fw.getVelD(), fw.getVelS(),
+                fw.getTarget(), fw.getPower(), in, st, camFrame ? 1 : 0, camStale, tags, camF, camL, fx, fy, vx, vy, bits(f));
 
         // ---------- screen (10 times a second is enough, and keeps the loop fast) ----------
         if (now - lastScreen < 100) return;
@@ -312,7 +334,7 @@ public abstract class TeleopLite extends OpMode {
 
     /** Pot -> turret angle. A big jump is ignored for 2 loops (bad contact); the 3rd time it is real. */
     private void readPot(double dt) {
-        double raw = pot.getVoltage();
+        double raw = potRaw = pot.getVoltage();
         boolean bad = raw < 0.03 || raw > 3.25 || Math.abs(raw - potV) > GLITCH_V;
         if (bad && raw >= 0.03 && raw <= 3.25 && ++badLoops >= 3) { potV = raw; bad = false; }
         potOk = !bad;
@@ -326,6 +348,7 @@ public abstract class TeleopLite extends OpMode {
 
     /** STEP 1: new frame with our CELL -> field point (fx, fy), using the pose when the picture was taken. */
     private void readCamera(double now) {
+        camFrame = false;
         if (now - lastSeen > LOST_MS) tags = 0;
         LLResult r = ll.getLatestResult();
         if (r == null) return;
@@ -337,6 +360,7 @@ public abstract class TeleopLite extends OpMode {
         double[] c = CellVision.center(t, Calib.CAM_PITCH_DEG, Calib.DIST_SCALE);
         if (c == null || !potOk) return;
         double tFrame = now - stale - r.getCaptureLatency() - r.getTargetingLatency();
+        camFrame = true; camF = c[0]; camL = c[1]; camStale = now - tFrame;
         int j = (hI - 1 + H) % H;
         for (int s = 0; s < H - 1 && hT[j] > tFrame; s++) j = (j - 1 + H) % H;
         tags = t.size();
@@ -366,6 +390,8 @@ public abstract class TeleopLite extends OpMode {
         return best;
     }
 
+    private static int bits(boolean[] b) { int v = 0; for (int i = 0; i < b.length; i++) if (b[i]) v |= 1 << i; return v; }
+
     /** Pressed this loop: touchpad, up, down, left, right, square, triangle, R1. */
     private boolean[] presses() {
         boolean[] b = {gamepad1.touchpad, gamepad1.dpad_up, gamepad1.dpad_down, gamepad1.dpad_left,
@@ -377,6 +403,7 @@ public abstract class TeleopLite extends OpMode {
 
     @Override
     public void stop() {
+        if (log != null) log.close();
         for (DcMotor mo : new DcMotor[]{stanga, dreapta, intake, stagiu, turret}) if (mo != null) mo.setPower(0);
         if (fw != null) fw.stop();
         if (ll != null) ll.stop();

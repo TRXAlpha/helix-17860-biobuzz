@@ -31,7 +31,7 @@ public class World {
     public static double FOV_X = 27.25, FOV_Y = 21, MAX_RANGE = 3500, FPS = 40;
     public static double DRIVE_MAX = 1500, TRACK = 380;     // mm/s at 12 V, track width
     public static double DRIVE_FRIC = 0.05, TURN_FRIC = 0.25;  // power lost to friction (skid-steer turning is hard)
-    public static double TURRET_GAIN = 2.5;                 // V/s at power 1 (pot space)
+    public static double TURRET_GAIN = 2.5, TURRET_TAU = 0.05, DRIVE_TAU_S = 0.12;                 // V/s at power 1 (pot space)
     public static double FLY_VPV = 183, FLY_FRIC_V = 0.4, FLY_TAU = 0.6;  // tps per volt, friction volts, time const
 
     // ---- odometry frame ----
@@ -105,7 +105,7 @@ public class World {
         double sp = DRIVE_MAX / 12.0;                                   // mm/s per volt
         double tl = vL*vbat*sp, tr = vR*vbat*sp;                       // target side speeds
         double l = v - omega*TRACK/2, r = v + omega*TRACK/2;
-        l += (tl - l) * dt / 0.12; r += (tr - r) * dt / 0.12;
+        l += (tl - l) * dt / DRIVE_TAU_S; r += (tr - r) * dt / DRIVE_TAU_S;
         v = (l + r) / 2; omega = (r - l) / TRACK;
         double iL = cmdL == 0 ? 0 : 2*Math.abs(cmdL*vbat - l/sp)/1.3, iR = cmdR == 0 ? 0 : 2*Math.abs(cmdR*vbat - r/sp)/1.3;   // 0 power = brake, no battery current
         m("stanga").amps = iL; m("dreapta").amps = iR;
@@ -117,7 +117,7 @@ public class World {
         if (!ODO_FROZEN) { odx += dxr*c - dyr*s; ody += dxr*s + dyr*c; odh = wrap(h - oh + ODO_HEAD_DRIFT*t); }
         // turret
         double p = m("turret").power; double pe = Math.abs(p) < TURRET_FRIC ? 0 : p - Math.copySign(TURRET_FRIC, p);
-        potW += (pe*TURRET_GAIN*vbat/12 - potW) * dt / 0.05;
+        potW += (pe*TURRET_GAIN*vbat/12 - potW) * dt / TURRET_TAU;
         if (TURRET_JAMMED) potW = 0;
         potV += potW*dt; if (potV < 0.45) { potV = 0.45; potW = 0; } if (potV > 1.8) { potV = 1.8; potW = 0; }
         double iTur = Math.abs(p)*4;
@@ -186,6 +186,19 @@ public class World {
         for (Object o : dev.values()) if (o instanceof Motor) { ((Motor) o).power = 0; ((Motor) o).dir = DcMotorSimple.Direction.FORWARD; ((Motor) o).amps = 0; ((Motor) o).zpb = DcMotor.ZeroPowerBehavior.FLOAT; }
         CAMERA_BLOCKED = false;
         POT_MODE = 0; POT_OFFSET = 0; TURRET_FRIC = 0.08; LL_TIME_ERR = 0; TURRET_JAMMED = false; ODO_FROZEN = false; ODO_FAULT = false;
+        applyFit(); vbat = VOC;
+    }
+
+    /** Robot values measured from a match log (sim/fit.sh writes sim/fit.properties). Empty = the defaults above. */
+    public static java.util.Properties FIT = new java.util.Properties();
+    static {
+        String f = System.getProperty("fit", "fit.properties");
+        try (java.io.FileReader r = new java.io.FileReader(f)) { FIT.load(r); } catch (Exception ignored) { }
+    }
+    public static void applyFit() {
+        for (String k : FIT.stringPropertyNames()) {
+            try { World.class.getField(k).setDouble(null, Double.parseDouble(FIT.getProperty(k).trim())); } catch (Exception ignored) { }
+        }
     }
 
     public static class Tele implements Telemetry {
