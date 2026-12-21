@@ -33,6 +33,8 @@ public class World {
     public static double DRIVE_FRIC = 0.05, TURN_FRIC = 0.25;  // power lost to friction (skid-steer turning is hard)
     public static double TURRET_GAIN = 2.5, TURRET_TAU = 0.05, DRIVE_TAU_S = 0.12;                 // V/s at power 1 (pot space)
     public static double FLY_VPV = 183, FLY_FRIC_V = 0.4, FLY_TAU = 0.6;  // tps per volt, friction volts, time const
+    public static double FLY_NOISE = 5, FLY_LAG = 0;                      // encoder speed: noise (tps, 1 sigma), lag (s)
+    public static double flyMeas = 0;
 
     // ---- odometry frame ----
     static double ox, oy, oh, odx, ody, odh;               // origin at reset, odometry reading
@@ -50,7 +52,7 @@ public class World {
         Motor(String n){name=n;}
         public void setDirection(Direction d){dir=d;} public void setPower(double p){power=Math.max(-1,Math.min(1,p));} public double getPower(){return power;}
         public void setMode(RunMode m){} public void setZeroPowerBehavior(ZeroPowerBehavior z){zpb=z;}
-        public double getVelocity(){ return fly + rnd.nextGaussian()*5; }
+        public double getVelocity(){ return (FLY_LAG > 0 ? flyMeas : fly) + rnd.nextGaussian()*FLY_NOISE; }
         public double getCurrent(org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit u){ return amps + rnd.nextGaussian()*0.1; }
     }
     public static Map<String,Object> dev = new HashMap<>();
@@ -66,6 +68,7 @@ public class World {
     public static int POT_MODE = 0;            // 0 good, 1 random spikes (bad contact), 2 dead (reads 0 V)
     public static double POT_OFFSET = 0;       // slipped pot: reads this many volts off (smoothly)
     public static double POT_NOISE = 0.002;    // V, pot noise (1 sigma)
+    public static double TURRET_STATIC = 0;    // power to break a STOPPED turret free (stiction; 0 = same as FRIC)
     public static double TURRET_FRIC = 0.08;   // turret power lost to friction (stiff turret: 0.3)
     public static double LL_TIME_ERR = 0;      // s: pictures really taken this much earlier than the Limelight says
     public static boolean TURRET_BACKWARDS = false, TURRET_JAMMED = false, ODO_FROZEN = false, ODO_FAULT = false;
@@ -118,6 +121,8 @@ public class World {
         if (!ODO_FROZEN) { odx += dxr*c - dyr*s; ody += dxr*s + dyr*c; odh = wrap(h - oh + ODO_HEAD_DRIFT*t); }
         // turret
         double p = m("turret").power * (TURRET_BACKWARDS ? -1 : 1); double pe = Math.abs(p) < TURRET_FRIC ? 0 : p - Math.copySign(TURRET_FRIC, p);
+        boolean stuckNow = TURRET_STATIC > TURRET_FRIC && Math.abs(potW) < 0.01 && Math.abs(p) < TURRET_STATIC;   // stopped: stiction holds it
+        if (stuckNow) { pe = 0; potW = 0; }
         potW += (pe*TURRET_GAIN*vbat/12 - potW) * dt / TURRET_TAU;
         if (TURRET_JAMMED) potW = 0;
         potV += potW*dt; if (potV < 0.45) { potV = 0.45; potW = 0; } if (potV > 1.8) { potV = 1.8; potW = 0; }
@@ -129,6 +134,7 @@ public class World {
         if (pf == 0 && m("turelaD").zpb == DcMotor.ZeroPowerBehavior.FLOAT) fly -= Math.signum(fly) * FLY_FRIC_V * FLY_VPV / FLY_TAU * dt;   // coast
         else fly += ((drive - FLY_FRIC_V*Math.signum(fly) ) * FLY_VPV - fly) * dt / FLY_TAU;                                                   // drive / brake
         if (fly < 0 && pf <= 0) fly = Math.max(fly, 0);
+        flyMeas = FLY_LAG <= 0 ? fly : flyMeas + (fly - flyMeas) * Math.min(1, dt / FLY_LAG);
         double iFly = 2*Math.max(0, drive - emf)/1.3;
         m("turelaD").amps = iFly / 2; m("turelaS").amps = iFly / 2;
         m("intake").amps = Math.abs(m("intake").power) * 1.5; m("stagiu").amps = Math.abs(m("stagiu").power) * 1.5;
@@ -182,11 +188,11 @@ public class World {
     public static double wrap(double a){ return Math.atan2(Math.sin(a), Math.cos(a)); }
 
     public static void reset(){
-        t = 0; x = y = h = v = omega = 0; potV = 1.03; potW = 0; fly = 0; vbat = VOC; iTot = 0; nextFrame = 0; llLatest = null;
+        t = 0; x = y = h = v = omega = 0; potV = 1.03; potW = 0; fly = 0; flyMeas = 0; FLY_NOISE = 5; FLY_LAG = 0; vbat = VOC; iTot = 0; nextFrame = 0; llLatest = null;
         pend.clear(); pendR.clear(); shots = 0; shotAimMax = 0; shotPct.clear(); feedT = 0; pad = new Gamepad(); tele = new Tele(); rnd = new Random(1);
         for (Object o : dev.values()) if (o instanceof Motor) { ((Motor) o).power = 0; ((Motor) o).dir = DcMotorSimple.Direction.FORWARD; ((Motor) o).amps = 0; ((Motor) o).zpb = DcMotor.ZeroPowerBehavior.FLOAT; }
         CAMERA_BLOCKED = false;
-        POT_MODE = 0; POT_OFFSET = 0; POT_NOISE = 0.002; TURRET_FRIC = 0.08; LL_TIME_ERR = 0; TURRET_JAMMED = false; TURRET_BACKWARDS = false; ODO_FROZEN = false; ODO_FAULT = false;
+        POT_MODE = 0; POT_OFFSET = 0; POT_NOISE = 0.002; TURRET_STATIC = 0; TURRET_FRIC = 0.08; LL_TIME_ERR = 0; TURRET_JAMMED = false; TURRET_BACKWARDS = false; ODO_FROZEN = false; ODO_FAULT = false;
         applyFit(); vbat = VOC;
     }
 

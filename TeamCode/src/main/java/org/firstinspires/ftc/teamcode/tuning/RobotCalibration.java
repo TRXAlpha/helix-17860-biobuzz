@@ -29,7 +29,7 @@ import java.util.List;
  * Every step saves its result to robot_calib.txt by itself. Teleop and autos load that file.
  *
  *   1 FLYWHEEL KS/KV   (auto, ~15 s)  balls out. Power sweep -> feedforward.
- *   2 FLYWHEEL KP      (auto, ~25 s)  balls out. Fake ball dips -> fastest recovery without overshoot.
+ *   2 FLYWHEEL KP      (auto, ~25 s)  balls out. Spin-up + fake ball dip -> SMALLEST KP that recovers fast, no overshoot.
  *   3 SHOT SPEED       (manual)       shoot, adjust, CIRCLE saves the one fixed speed.
  *   4 BATTERY          (auto, ~6 s)   balls out. Battery + wiring resistance, flywheel start current.
  *   5 DRIVE CURRENT    (auto, 1 s)    ROBOT DRIVES ~40 cm. Drive start current for the battery model.
@@ -47,7 +47,7 @@ public class RobotCalibration extends OpMode {
     private static final String[] STEPS = {"1 FLYWHEEL KS/KV (auto)", "2 FLYWHEEL KP (auto)", "3 SHOT SPEED",
             "4 BATTERY (auto)", "5 DRIVE CURRENT (robot moves!)", "6 TURRET POSITIONS", "7 CAMERA"};
     private static final double[] SWEEP = {0.3, 0.45, 0.6, 0.75, 0.9};
-    private static final double[] KP_TRY = {0.001, 0.002, 0.003, 0.005, 0.008};
+    private static final double[] KP_TRY = {0.001, 0.002, 0.003, 0.004, 0.005};   // > 0.005 overshoots on spin-up (sim)
 
     private Flywheel fw;
     private DcMotorEx stanga, dreapta, intake, stagiu;
@@ -234,9 +234,10 @@ public class RobotCalibration extends OpMode {
         Calib.KP = KP_TRY[phase];
         fw.setTarget(target);
         fw.setOn(true);
-        double err = (fw.getVelocity() - target) / target;
+        double err = (fw.getSmoothVelocity() - target) / target;     // smoothed: raw encoder noise looked like overshoot
         if (sub == 0) {
             fw.update(volts);
+            over = Math.max(over, err);                                   // spin-up overshoot counts too
             if (Math.abs(err) > 0.01) stableSince = tm.seconds();
             if (tm.seconds() - stableSince > 1.0) { sub = 1; tm.reset(); }
             else if (tm.seconds() > 6) { kpResult(-1, 0, 0); }                  // never stable
@@ -245,7 +246,7 @@ public class RobotCalibration extends OpMode {
             fw.setRawPower(0);
             if (err <= -0.05 || tm.seconds() > 0.5) {
                 fw.setBrake(false);
-                sub = 2; tm.reset(); recT = -1; over = 0; dip = 0; stableSince = -1;
+                sub = 2; tm.reset(); recT = -1; dip = 0; stableSince = -1;
             }
         } else {
             fw.update(volts);
@@ -271,11 +272,14 @@ public class RobotCalibration extends OpMode {
                 rec < 0 ? "NEVER" : String.format("%.2f s", rec), ov * 100));
         sub = 0;
         stableSince = 0;
+        over = 0;
         tm.reset();
         if (++phase < KP_TRY.length) return;
         int best = -1;
-        for (int i = 0; i < KP_TRY.length; i++)                   // fastest with overshoot <= 1 %
-            if (recov[i] >= 0 && overs[i] <= 0.01 && (best < 0 || recov[i] < recov[best])) best = i;
+        double fastest = 1e9;
+        for (int i = 0; i < KP_TRY.length; i++) if (recov[i] >= 0 && overs[i] <= 0.015) fastest = Math.min(fastest, recov[i]);
+        for (int i = 0; i < KP_TRY.length; i++)                   // SMALLEST KP within 0.1 s of the fastest, overshoot <= 1.5 %
+            if (best < 0 && recov[i] >= 0 && overs[i] <= 0.015 && recov[i] <= fastest + 0.1) best = i;
         if (best < 0) for (int i = 0; i < KP_TRY.length; i++)     // else: least overshoot that recovered
             if (recov[i] >= 0 && (best < 0 || overs[i] < overs[best])) best = i;
         if (best < 0) {

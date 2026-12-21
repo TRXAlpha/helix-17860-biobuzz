@@ -11,7 +11,11 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 /*
  * Flywheel (turelaD + turelaS) with BATTERY-COMPENSATED speed control. Same class in calibration, teleop and auto.
  *
- *   power = (KS + KV * target + KP * (target - speed)) * 12 / batteryVolts
+ *   power = (KS + KV * target + KP * (target - speed) + KI * sum(error)) * 12 / batteryVolts
+ *
+ * "At speed" is judged on a SMOOTHED speed (the encoder speed jumps +/-10 tps loop to loop, more than the
+ * +/-1 % band, so the raw speed was almost never "in the band" for the whole hold time).
+ * KI removes the last few tps of error (KV is never exact). It only adds up near the target: no spin-up overshoot.
  *
  * KS, KV, KP and SHOT_SPEED live in Calib (ROBOT CALIBRATION measures them).
  *
@@ -25,9 +29,13 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 @Config
 public class Flywheel {
     // ---- feed gating ----
-    public static double READY_BAND = 0.01;  // "at speed" = within +/-1 %
-    public static double SHOT_DIP = 0.01;    // below 99 % = ball left / not ready
-    public static double OVER_BAND = 0.01;   // above 101 % = too fast
+    public static double READY_BAND = 0.015; // "at speed" = smoothed speed within +/-1.5 %
+    public static double SHOT_DIP = 0.015;   // below 98.5 % = ball left / not ready
+    public static double OVER_BAND = 0.02;   // above 102 % = too fast
+    public static double GATE_ALPHA = 0.3;   // speed smoothing for the gate only (control uses the raw speed)
+    public static double KI = 0.004;         // power per (tps * s). 0 = off
+    public static double I_BAND = 0.05;      // KI adds up only within +/-5 % of the target
+    public static double I_MAX = 0.1;        // KI never adds more than this much power
     // After a spin-up (from under SPUN_DOWN of the target) the speed must hold READY_BAND this long before the
     // first ball: the encoders are on the motors, the wheel itself lags behind. Ball-to-ball recovery is not slowed.
     public static double SPINUP_HOLD_MS = 500;
@@ -48,7 +56,7 @@ public class Flywheel {
 
     private final DcMotorEx d, s;
     private final VoltageSensor battery;
-    private double target = 0, vel = 0, velD = 0, velS = 0, volts = NOMINAL_V, power = 0, cmd = 0;   // cmd = ramped target
+    private double target = 0, vel = 0, velF = 0, iSum = 0, velD = 0, velS = 0, volts = NOMINAL_V, power = 0, cmd = 0;   // cmd = ramped target
     private final ElapsedTime rampTimer = new ElapsedTime();
     private long lastVoltNs = 0;                 // own battery read: every 100 ms (slow read)
     private boolean on = false, atSpeed = false, spunUp = false;
@@ -97,24 +105,29 @@ public class Flywheel {
         double dt = Math.min(0.1, rampTimer.seconds());               // for the ramp
         rampTimer.reset();
         velD = d.getVelocity(); velS = s.getVelocity(); vel = (velD + velS) / 2.0;
+        velF += GATE_ALPHA * (vel - velF);
         if (!on || target <= 0) {
             cmd = vel;                                                    // ramp starts from the real speed
+            iSum = 0;
             power = 0;
             atSpeed = false;
             spunUp = false;
         } else {
             if (RAMP_TPS_PER_S > 0) cmd += Math.max(-RAMP_TPS_PER_S * dt, Math.min(RAMP_TPS_PER_S * dt, target - cmd));
             else cmd = target;
-            power = (Calib.KS + Calib.KV * cmd + Calib.KP * (cmd - vel)) * NOMINAL_V / volts;   // KP compensated too
+            double err = cmd - vel;
+            if (Math.abs(err) < cmd * I_BAND && KI > 0)
+                iSum = Math.max(-I_MAX / KI, Math.min(I_MAX / KI, iSum + err * dt));
+            power = (Calib.KS + Calib.KV * cmd + Calib.KP * err + KI * iSum) * NOMINAL_V / volts;   // KP compensated too
             power = Math.max(Math.min(0, MIN_POWER), Math.min(1, power));
             if (V_CAP > 0) power = Math.min(power, V_CAP / volts);   // same push on every battery
             double lo = target * (1 - SHOT_DIP), hi = target * (1 + OVER_BAND);
-            boolean inBand = Math.abs(vel - target) <= target * READY_BAND;
+            boolean inBand = Math.abs(velF - target) <= target * READY_BAND;
             if (inBand && !inBandBefore) inBandTimer.reset();
             inBandBefore = inBand;
-            if (vel < target * SPUN_DOWN) spunUp = false;                 // (re)starting: wait for the wheel
+            if (velF < target * SPUN_DOWN) spunUp = false;                // (re)starting: wait for the wheel
             if (inBand && !spunUp && inBandTimer.milliseconds() >= SPINUP_HOLD_MS) spunUp = true;
-            if (vel < lo || vel > hi || !spunUp) atSpeed = false;
+            if (velF < lo || velF > hi || !spunUp) atSpeed = false;
             else if (inBand) atSpeed = true;
         }
         d.setPower(power);
@@ -124,6 +137,8 @@ public class Flywheel {
     /** Raw power, no control (calibration only). */
     public void setRawPower(double p) {
         velD = d.getVelocity(); velS = s.getVelocity(); vel = (velD + velS) / 2.0;
+        velF += GATE_ALPHA * (vel - velF);
+        iSum = 0;
         power = p;
         atSpeed = false;
         d.setPower(p);
@@ -145,6 +160,7 @@ public class Flywheel {
     }
 
     public double getVelocity() { return vel; }
+    public double getSmoothVelocity() { return velF; }   // the speed the "at speed" gate uses
     public double getVelD() { return velD; }   // as read in the last update (no extra hub read)
     public double getVelS() { return velS; }
     public double getVolts() { return volts; }
