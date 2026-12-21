@@ -11,9 +11,9 @@ import java.util.*;
  * real teleop + MatchLog. Fit must find the mystery values from the log alone. Then the replay must match.
  */
 public class FitTest {
-    static final String[] KEYS = {"TURRET_GAIN", "TURRET_FRIC", "TURRET_TAU", "FLY_VPV", "FLY_FRIC_V", "FLY_TAU",
+    static final String[] KEYS = {"TURRET_GAIN", "TURRET_FRIC", "TURRET_TAU", "TURRET_DELAY", "FLY_VPV", "FLY_FRIC_V", "FLY_TAU",
             "DRIVE_MAX", "DRIVE_FRIC", "DRIVE_TAU_S", "TRACK", "TURN_FRIC"};
-    static final double[] MYSTERY = {1.6, 0.18, 0.08, 160, 0.7, 0.9, 1100, 0.10, 0.2, 450, 0.35};
+    static final double[] MYSTERY = {1.6, 0.18, 0.04, 0.03, 160, 0.7, 0.9, 1100, 0.10, 0.2, 450, 0.35};
 
     public static void main(String[] a) throws Exception {
         World.FIT = new Properties();                       // ignore any fit.properties here
@@ -25,7 +25,7 @@ public class FitTest {
         World.reset();
         for (int j = 0; j < KEYS.length; j++) World.class.getField(KEYS[j]).setDouble(null, MYSTERY[j]);
         World.x = 0; World.y = 0; World.h = Math.toRadians(90); World.HX = 0; World.HY = 1500;
-        World.potV = 0.663;
+        World.potV = 0.727;
         OpMode op = new TeleopLiteBlue();
         op.init();
         for (int i = 0; i < 25; i++) { op.init_loop(); Fit.step(0.02); }

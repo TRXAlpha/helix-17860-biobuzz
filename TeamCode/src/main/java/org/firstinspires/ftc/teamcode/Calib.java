@@ -25,7 +25,8 @@ public class Calib {
     public static double SHOT_SPEED = 1120;             // ticks/s, one fixed speed for every shot
 
     // ---- turret pot volts (README). FRONT, RIGHT, BACK also set the volts -> angle math ----
-    public static double V_FRONT = 0.663, V_RIGHT = 1.030, V_BACK = 1.500;
+    // Defaults = the robot's own values (robot_calib.txt and the autos: 0.727 / 1.1 / 1.597; the match logs agree).
+    public static double V_FRONT = 0.727, V_RIGHT = 1.100, V_BACK = 1.597;
     public static double V_LEFT = 0.520;                // a target only (full 90 deg left is not reachable)
 
     // ---- battery model: volts = Voc - BAT_R * amps ----
@@ -38,7 +39,7 @@ public class Calib {
     public static double CAM_PITCH_DEG = 25;            // lens up from horizontal
     public static double DIST_SCALE = 1.0;              // multiplies the Limelight range
 
-    // ---- fixed limits (not calibrated, not saved): software stops inside the 0.46 / 1.79 hard stops ----
+    // ---- fixed limits (not calibrated, not saved): software stops inside the hard stops (logs: high stop 1.84 V) ----
     public static final double V_LIMIT_MIN = 0.5, V_LIMIT_MAX = 1.75;
 
     private static final String FILE = "robot_calib.txt", OLD_FLYWHEEL_FILE = "flywheel.txt";

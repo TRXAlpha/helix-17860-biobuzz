@@ -24,7 +24,7 @@ public class Fit {
     static final int PIECE = 25;                                    // rows per piece (~0.5 s)
     static Map<String, double[]> c = new HashMap<>();
     static int n;
-    static String name = "";
+    static String name = "", note = "";
 
     public static void main(String[] a) throws Exception {
         load(a[0]);
@@ -43,7 +43,9 @@ public class Fit {
 
     static void load(String file) throws IOException {
         List<String> lines = java.nio.file.Files.readAllLines(java.nio.file.Paths.get(file));
-        name = lines.get(0).replace("#", "").trim();
+        String first = lines.get(0).replace("#", "").trim();      // "lite_blue build 18 kP=0.015 ..." (MatchLog.NOTE)
+        name = first.split("\\s+")[0];
+        note = first.substring(name.length()).trim();
         String[] head = lines.get(1).split(",");
         List<double[]> rows = new ArrayList<>();
         for (int i = 2; i < lines.size(); i++) {
@@ -74,21 +76,28 @@ public class Fit {
         double[] fly = new double[n], fp = col("flyP"), st = col("stagiuP");
         for (int i = 0; i < n; i++) fly[i] = (col("flyVelD")[i] + col("flyVelS")[i]) / 2;
 
-        // --- turret: pot volts from turret power (World: friction dead zone, first order lag) ---
+        // --- turret: pot volts from turret power (World: friction dead zone, first order lag, dead time) ---
+        double[] tms = col("t");
         ToDoubleFunction<double[]> turret = q -> pieces((i0, k) -> {
             double P = pot[i0], W = i0 > 0 ? (pot[i0 + 1] - pot[i0 - 1]) / (dtTo(i0 - 1) + dtTo(i0)) : 0, e = 0;
             for (int i = i0; i < i0 + k; i++) {
                 if (Math.abs(pot[i + 1] - pot[i]) > 0.3) return Double.NaN;          // pot glitch: skip piece
-                double p = tp[i], pe = Math.abs(p) < q[1] ? 0 : p - Math.copySign(q[1], p), dt = dtTo(i);
-                double ss = pe * q[0] * v[i] / 12, Wn = ss + (W - ss) * Math.exp(-dt / q[2]);
-                P += (W + Wn) / 2 * dt; W = Wn;
-                if (P < 0.45) { P = 0.45; W = 0; } if (P > 1.8) { P = 1.8; W = 0; }
+                double h = dtTo(i) / 4;
+                for (int s = 0; s < 4; s++) {                                       // 4 steps per loop (dead time)
+                    int j = i;                                                      // the power sent DELAY earlier
+                    while (j > 0 && tms[j] > tms[i] + (s + 0.5) * h * 1000 - q[3] * 1000) j--;
+                    double p = tp[j], pe = Math.abs(p) < q[1] ? 0 : p - Math.copySign(q[1], p);
+                    double ss = pe * q[0] * v[j] / 12, Wn = ss + (W - ss) * Math.exp(-h / q[2]);
+                    P += (W + Wn) / 2 * h; W = Wn;
+                    if (P < World.STOP_LO) { P = World.STOP_LO; W = 0; } if (P > World.STOP_HI) { P = World.STOP_HI; W = 0; }
+                }
                 e += sq(P - pot[i + 1]);
             }
             return e;
         });
-        report(out, "TURRET  (pot V)", turret, new String[]{"TURRET_GAIN", "TURRET_FRIC", "TURRET_TAU"},
-                new double[]{World.TURRET_GAIN, World.TURRET_FRIC, World.TURRET_TAU}, new double[]{0.2, 0, 0.005}, new double[]{10, 0.6, 0.3});
+        report(out, "TURRET  (pot V)", turret, new String[]{"TURRET_GAIN", "TURRET_FRIC", "TURRET_TAU", "TURRET_DELAY"},
+                new double[]{World.TURRET_GAIN, World.TURRET_FRIC, World.TURRET_TAU, World.TURRET_DELAY},
+                new double[]{0.2, 0, 0.005, 0}, new double[]{10, 0.6, 0.3, 0.1});
 
         // --- flywheel: speed from power (World: coast when power 0, else first order with friction volts) ---
         ToDoubleFunction<double[]> flyw = q -> pieces((i0, k) -> {
@@ -211,6 +220,20 @@ public class Fit {
         for (int i = 0; i < n && seen < 0; i++) if (((int) col("flags")[i] & 8) != 0) seen = i;
         if (seen >= 0) { World.HX = col("fx")[seen]; World.HY = col("fy")[seen]; }
         else { World.HX = 1e6; World.HY = 1e6; }                          // never saw the CELL
+        for (String kv : note.split("\\s+")) {                      // the values the robot ran (build note on line 1)
+            String[] p = kv.split("=");
+            if (p.length != 2) continue;
+            try {
+                double d = p[1].equals("true") ? 1 : p[1].equals("false") ? 0 : Double.parseDouble(p[1]);
+                if (p[0].equals("FRONT")) org.firstinspires.ftc.teamcode.Calib.V_FRONT = World.V_FRONT = d;
+                else if (p[0].equals("RIGHT")) org.firstinspires.ftc.teamcode.Calib.V_RIGHT = World.V_CENTER = d;
+                else if (p[0].equals("BACK")) org.firstinspires.ftc.teamcode.Calib.V_BACK = World.V_BACK = d;
+                else {
+                    java.lang.reflect.Field f = org.firstinspires.ftc.teamcode.teleop.lite.TeleopLite.class.getField(p[0]);
+                    if (f.getType() == boolean.class) f.setBoolean(null, d != 0); else f.setDouble(null, d);
+                }
+            } catch (Exception ignored) { }                               // not in this build: keep the code value
+        }
         OpMode op = red ? new TeleopLiteRed() : new TeleopLiteBlue();
         op.init();
         for (int i = 0; i < 25; i++) { op.init_loop(); step(0.02); }
@@ -236,6 +259,7 @@ public class Fit {
         int robotShots = 0;
         for (int i = 1; i < n; i++) if (col("stagiuP")[i] > 0.5 && col("stagiuP")[i - 1] <= 0.5) robotShots++;
         System.out.printf("=== REPLAY %s (real teleop code, logged sticks, fitted sim) ===%n", name);
+        if (!note.isEmpty()) System.out.println("   robot ran: " + note);
         System.out.printf("   turret    mean %.2f deg      max %.1f deg%n", eDeg[0] / eDeg[2], eDeg[1]);
         System.out.printf("   flywheel  mean %.0f ticks/s   max %.0f%n", eFly[0] / eFly[2], eFly[1]);
         System.out.printf("   position  mean %.0f mm         max %.0f mm (drifts: no camera on the drive)%n", ePos[0] / ePos[2], ePos[1]);

@@ -54,32 +54,32 @@ public class Paths {
         Supplier<OpMode> tiltB = org.firstinspires.ftc.teamcode.auto.blue.AutoTrasTiltJosBlue::new;
         // reference: the OLD setup (front to the hive, turret front, numbers as measured)
         org.firstinspires.ftc.teamcode.auto.red.AutoTrasTiltJosRed.START_BACK_TO_HIVE = false;
-        auto("REFERENCE old setup: tilt jos RED", tiltR, 30, 110, "front", 0.663, 0.05);
+        auto("REFERENCE old setup: tilt jos RED", tiltR, 30, 110, "front", 0.727, 0.05);
         double rx = endX, ry = endY;
         org.firstinspires.ftc.teamcode.auto.red.AutoTrasTiltJosRed.START_BACK_TO_HIVE = true;
-        auto("tilt jos RED", tiltR, 30, 110, "back", 1.50, 0.05);
+        auto("tilt jos RED", tiltR, 30, 110, "back", 1.597, 0.05);
         System.out.printf("   end (%.0f, %.0f) vs old setup end (%.0f, %.0f)%n", endX, endY, rx, ry);
         Run.check("tilt jos RED: same field path as the old setup (end within 10 cm)", Math.hypot(endX - rx, endY - ry) < 10);
-        auto("tilt jos BLUE", tiltB, 42, 110, "back", 1.50, 0.05);
-        auto("parcare RED", org.firstinspires.ftc.teamcode.auto.red.AutoTrasParcareRed::new, 34, 110, "right", 1.03, 0.05);
-        auto("parcare BLUE", org.firstinspires.ftc.teamcode.auto.blue.AutoTrasParcareBlue::new, 38, 110, "right", 1.03, 0.05);
+        auto("tilt jos BLUE", tiltB, 42, 110, "back", 1.597, 0.05);
+        auto("parcare RED", org.firstinspires.ftc.teamcode.auto.red.AutoTrasParcareRed::new, 34, 110, "right", 1.1, 0.05);
+        auto("parcare BLUE", org.firstinspires.ftc.teamcode.auto.blue.AutoTrasParcareBlue::new, 38, 110, "right", 1.1, 0.05);
         // stress: weak battery
-        auto("STRESS weak battery: tilt jos RED", tiltR, 30, 110, "back", 1.50, 0.15);
-        auto("STRESS weak battery: parcare RED", org.firstinspires.ftc.teamcode.auto.red.AutoTrasParcareRed::new, 34, 110, "right", 1.03, 0.15);
+        auto("STRESS weak battery: tilt jos RED", tiltR, 30, 110, "back", 1.597, 0.15);
+        auto("STRESS weak battery: parcare RED", org.firstinspires.ftc.teamcode.auto.red.AutoTrasParcareRed::new, 34, 110, "right", 1.1, 0.15);
         // stress: robot turns more easily than assumed (slippery tiles / lighter robot)
         World.TURN_FRIC = 0.15;
-        auto("STRESS easy turning: tilt jos RED", tiltR, 30, 110, "back", 1.50, 0.05);
-        auto("STRESS easy turning: parcare RED", org.firstinspires.ftc.teamcode.auto.red.AutoTrasParcareRed::new, 34, 110, "right", 1.03, 0.05);
+        auto("STRESS easy turning: tilt jos RED", tiltR, 30, 110, "back", 1.597, 0.05);
+        auto("STRESS easy turning: parcare RED", org.firstinspires.ftc.teamcode.auto.red.AutoTrasParcareRed::new, 34, 110, "right", 1.1, 0.05);
         World.TURN_FRIC = 0.25;
         // stress: stiff turret in the tilt auto (friction boost must let it aim and shoot)
         World.TURRET_FRIC = 0.30;
         stiff = true;
-        auto("STRESS stiff turret: tilt jos RED", tiltR, 30, 110, "back", 1.50, 0.05);
+        auto("STRESS stiff turret: tilt jos RED", tiltR, 30, 110, "back", 1.597, 0.05);
         stiff = false;
         World.TURRET_FRIC = 0.08;
         // stress: pot spiking during the tilt auto (bad contact): must still finish the path
         potStress = true;
-        auto("STRESS spiking pot: tilt jos RED", tiltR, 30, 110, "back", 1.50, 0.05);
+        auto("STRESS spiking pot: tilt jos RED", tiltR, 30, 110, "back", 1.597, 0.05);
         potStress = false;
         System.out.println(Run.fails == 0 ? "\nALL PATH CHECKS PASSED" : "\nFAILED PATH CHECKS: " + Run.fails);
     }

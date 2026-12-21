@@ -57,22 +57,26 @@ import java.util.List;
 public abstract class TeleopLite extends OpMode {
 
     // ---- turret control: power = kV*rate + kD*(rate - speed) + kP*error + kS*sign(error) + kI*sum(error) ----
-    public static double kP = 0.015, kD = 0.0015, kS = 0.2, kV = 0.0015;   // kS, kV: as tuned in SAFE
+    // kS: UNDER the turret friction (logs: 0.08-0.13). kS 0.2 + the motor's ~50 ms delay = the shake (logs, sim).
+    public static double kP = 0.015, kD = 0.0015, kS = 0.1, kV = 0.0015;   // kV: as tuned in SAFE
     public static double kI = 0.05, I_MAX = 0.4, I_SLOW_DEG_S = 20;   // kI: pushes harder the longer it is stuck
                                                                       // (only while it barely moves: no wind-up)
     public static double DEADBAND_DEG = 0.75, MAX_POWER = 1;
-    // NO WIGGLE: on target (inside DEADBAND) the turret HOLDS: no push until the error passes HOLD_DEG (3 loops).
-    // (pot noise made the error cross the deadband both ways -> kS kicks left/right = wiggle)
+    // NO WIGGLE: on target (inside DEADBAND) AND slow (under HOLD_MAX_VEL) the turret HOLDS: no push until the
+    // error passes HOLD_DEG (3 loops). Passing the target at speed is NOT on target: the brake (kD) stays on.
+    // (log 15:41: it held at 250 deg/s, coasted 14 deg past, pushed back, held again = the shake)
     // Target still: kS grows with the error up to KS_FULL_DEG (a 1 deg error gets a small push, not a full kick).
-    public static double HOLD_DEG = 1.5, HOLD_MAX_RATE = 5, KS_FULL_DEG = 2;
+    public static double HOLD_DEG = 1.5, HOLD_MAX_RATE = 5, HOLD_MAX_VEL = 60, KS_FULL_DEG = 2;
     public static double STUCK_POWER = 0.6, STUCK_MS = 700, STUCK_REST_MS = 500;   // jammed: rest the motor
     public static double POT_ALPHA = 0.6;          // pot smoothing (1 = none). Lower = smoother but later.
     public static double GLITCH_V = 0.4;           // pot jump bigger than this in one loop = bad reading
-    public static double POT_MAX_V_S = 2.5;        // the turret can't move the pot faster (about 520 deg/s): faster = noise
+    // ALWAYS ON: a reading farther from the last GOOD one than the turret can move in that time is a bad reading
+    // (holding: more than 0.02 V). Logs: 1-loop spikes of 0.02-3 V (~1 per 10 s); top speed 2.0 (front) to 2.9 V/s (back).
+    public static double POT_MAX_V_S = 3.0;
     public static boolean POT_CHECK = true;        // false = trust jumpy pot readings (the hard guards below stay on)
     // HARD GUARDS (always on): turret power 0 if the pot has no signal (0 V / 3.3 V, same test as SAFE),
     // turret OFF until Share if it moves the WRONG WAY for its power, or gets stuck STUCK_LIMIT times.
-    // A pot outside the 0.46 / 1.79 V hard stops is only a WARNING: the end stops still push it back inside.
+    // A pot outside the hard stops (about 0.46 / 1.84 V) is only a WARNING: the end stops still push it back inside.
     public static double WRONG_WAY_V = 0.08;                   // net move against the power (~12 deg) -> OFF
     public static int STUCK_LIMIT = 3;
     // ---- intake + stagiu (read in INIT: restart the OpMode after a change) ----
@@ -116,7 +120,7 @@ public abstract class TeleopLite extends OpMode {
     private int cellBase = -1, nPts;
     private final double[] ptX = new double[9], ptY = new double[9];
     // turret (deg, + = left, 0 = front)
-    private double potV, lastRaw, deg, lastDeg, turretVel, target, rate, minDeg, maxDeg, scanDir = 1, iSum;
+    private double potV, goodV, sinceGood, deg, lastDeg, turretVel, target, rate, minDeg, maxDeg, scanDir = 1, iSum;
     private boolean potOk = true, saturated, holding;
     private int badLoops, deadLoops, wrongLoops, outLoops, stalls;
     private double lastP, pushMs, pushSign;
@@ -179,8 +183,14 @@ public abstract class TeleopLite extends OpMode {
         double a = Calib.turretDeg(Calib.V_LIMIT_MIN), b = Calib.turretDeg(Calib.V_LIMIT_MAX);
         minDeg = Math.min(a, b);
         maxDeg = Math.max(a, b);
-        potV = lastRaw = pot.getVoltage();
-        deg = lastDeg = target = Calib.turretDeg(potV);
+        resetPot(pot.getVoltage());
+    }
+
+    /** Start the pot filter at this reading (INIT: the turret may be turned by hand before START). */
+    private void resetPot(double v) {
+        potV = goodV = v;
+        deg = lastDeg = target = Calib.turretDeg(v);
+        sinceGood = 0;
     }
 
     @Override
@@ -192,8 +202,10 @@ public abstract class TeleopLite extends OpMode {
         telemetry.addData("Shot table", ShotTable.size() >= 2 ? ShotTable.size() + " points" : "none - fixed speed");
         telemetry.addData("Battery", "%.2f V", power.read());
         double v = pot.getVoltage();
+        if (v >= 0.03 && v <= 3.25) resetPot(v);
         telemetry.addData("Pot", "%.3f V = %.0f deg  %s", v, Calib.turretDeg(v), v < 0.03 || v > 3.25 ? "NO SIGNAL: wire / port 'potTurela'"
-                : v < 0.44 || v > 1.81 ? "OUTSIDE 0.46-1.79 V: pot gear slipped?" : "OK (turn the turret by hand: it must change)");
+                : v < 0.44 || v > 1.86 ? "OUTSIDE 0.46-1.84 V: pot gear slipped?" : "OK (turn the turret by hand: it must change)");
+        telemetry.addData("Pot calibration", "FRONT %.3f  RIGHT %.3f  BACK %.3f V", Calib.V_FRONT, Calib.V_RIGHT, Calib.V_BACK);
         telemetry.update();
     }
 
@@ -202,8 +214,9 @@ public abstract class TeleopLite extends OpMode {
         fw.setOn(true);
         presses();                                  // buttons held from INIT do not count
         clock.reset();
-        MatchLog.NOTE = String.format(java.util.Locale.US, "build 17 kP=%s kD=%s kS=%s kV=%s kI=%s LEAD_S=%s POT_CHECK=%s SOTM=%s",
-                kP, kD, kS, kV, kI, LEAD_S, POT_CHECK, SOTM);    // which code + dashboard values made this log
+        MatchLog.NOTE = String.format(java.util.Locale.US,               // which code + dashboard values made this log
+                "build 18 kP=%s kD=%s kS=%s kV=%s kI=%s LEAD_S=%s POT_CHECK=%s SOTM=%s FRONT=%s RIGHT=%s BACK=%s",
+                kP, kD, kS, kV, kI, LEAD_S, POT_CHECK, SOTM, Calib.V_FRONT, Calib.V_RIGHT, Calib.V_BACK);
         log = new MatchLog(red() ? "lite_red" : "lite_blue", LOG_COLUMNS);
     }
 
@@ -227,7 +240,7 @@ public abstract class TeleopLite extends OpMode {
         // ---------- sensors ----------
         readOdometry(dt);
         readPot(dt);
-        hT[hI] = now; hX[hI] = x; hY[hI] = y; hHead[hI] = head; hDeg[hI] = deg;
+        hT[hI] = now; hX[hI] = x; hY[hI] = y; hHead[hI] = head; hDeg[hI] = Calib.turretDeg(goodV);   // unfiltered (as SAFE)
         hFast[hI] = Math.abs(turretVel) + Math.abs(Math.toDegrees(omega));
         hI = (hI + 1) % H;
         readCamera(now);                            // STEP 1
@@ -246,14 +259,16 @@ public abstract class TeleopLite extends OpMode {
         // ---------- turret ----------
         aim(dt);                                    // STEPS 2-4 -> target, rate
         double err = target - deg;
-        if (Math.abs(err) <= DEADBAND_DEG) holding = true;                            // on target: hold
-        else if (Math.abs(rate) > HOLD_MAX_RATE || (Math.abs(err) > HOLD_DEG && ++outLoops >= 3)) holding = false;   // moving
-        if (Math.abs(err) <= HOLD_DEG) outLoops = 0;                                  // target / left it 3 loops in a row
+        boolean slow = Math.abs(turretVel) <= HOLD_MAX_VEL;
+        if (Math.abs(err) <= DEADBAND_DEG && slow) holding = true;                    // on target and stopped: hold
+        else if (Math.abs(rate) > HOLD_MAX_RATE || (Math.abs(err) > HOLD_DEG && (++outLoops >= 3 || !slow))) holding = false;
+        if (Math.abs(err) <= HOLD_DEG) outLoops = 0;                                  // target moves / left it (3 loops, or fast)
         double p = kV * rate + (holding ? 0 : kD * (rate - turretVel));              // holding: no noisy damping
         if (holding || err * iSum < 0) iSum = 0;                                      // on target / passed it
         else if (Math.abs(turretVel) < I_SLOW_DEG_S)                                  // stuck: push harder
             iSum = Math.max(-I_MAX / kI, Math.min(I_MAX / kI, iSum + err * dt));
-        if (!holding) p += kP * err + kS * Math.signum(err) * (Math.abs(rate) > HOLD_MAX_RATE ? 1 : Math.min(1, Math.abs(err) / KS_FULL_DEG)) + kI * iSum;
+        if (!holding) p += kP * err + kS * Math.signum(err) * (Math.abs(rate) > HOLD_MAX_RATE ? 1 : Math.min(1, Math.abs(err) / KS_FULL_DEG))
+                + kI * iSum;
         p *= 12.0 / volts;                                          // same push on a full or a tired battery
         p = -Math.max(-MAX_POWER, Math.min(MAX_POWER, p));         // + deg (left) = lower pot volts
         if ((potV >= Calib.V_LIMIT_MAX && p > 0) || (potV <= Calib.V_LIMIT_MIN && p < 0)) p = 0;   // end stops
@@ -294,7 +309,8 @@ public abstract class TeleopLite extends OpMode {
         fw.update(volts);
 
         // ---------- shoot ----------
-        boolean onTarget = (fixed || haveAim) && !saturated && potOk && Math.abs(err) <= AIM_TOL_DEG;
+        boolean onTarget = (fixed || haveAim) && !saturated && badLoops < 2 && deadLoops == 0   // 1 spike: still ok; 0 V / 3.3 V: no angle
+                && Math.abs(err) <= AIM_TOL_DEG;
         if (!onTarget) onSince = -1; else if (onSince < 0) onSince = now;
         boolean steady = onTarget && now - onSince >= AIM_SETTLE_MS;
         boolean slowEnough = !SOTM || Math.hypot(vx, vy) <= SOTM_MAX_MM_S;
@@ -342,7 +358,7 @@ public abstract class TeleopLite extends OpMode {
         telemetry.addData("Speed", "%.0f / %.0f", fw.getVelocity(), fw.getTarget());
         telemetry.addData("Intake / stagiu", "%+.0f / %+.0f  (+ = in)%s", in, st, gamepad1.circle ? "  UNJAM: Circle held" : "");
         telemetry.addData("Tags / dist", "%d / %.0f cm%s", tags, aimDist, SOTM ? " (virtual)" : "");
-        telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f  pot %.3f V%s%s", deg, target, err, potRaw, potOk ? (potV < 0.44 || potV > 1.81 ? "  OUTSIDE 0.46-1.79 V: pot gear slipped?" : "") : "  POT BAD (glitch)",
+        telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f  pot %.3f V%s%s", deg, target, err, potRaw, potOk ? (potV < 0.44 || potV > 1.86 ? "  OUTSIDE 0.46-1.84 V: pot gear slipped?" : "") : "  POT BAD (glitch)",
                 now < restUntil ? "  STUCK - resting" : stalls > 0 ? "  (stuck " + stalls + "x)" : "");
         telemetry.addData("Robot", "%.0f mm/s  %.0f deg/s%s", Math.hypot(vx, vy), Math.toDegrees(omega), odoFault ? "  ODOMETRY FAULT" : odoFrozen ? "  ODOMETRY FROZEN: check Pinpoint wire, restart robot" : "");
         telemetry.addData("Loop", "%.1f ms   battery %.2f V", loopAvg, volts);
@@ -411,21 +427,26 @@ public abstract class TeleopLite extends OpMode {
         odoFault = s.name().startsWith("FAULT");
     }
 
-    /** Pot -> turret angle. A big jump is ignored for 2 loops (bad contact); the 3rd time it is real. */
+    /** Pot -> turret angle. A jump the turret could not make is ignored for 2 loops (bad contact); the 3rd time it is real. */
     private void readPot(double dt) {
         double raw = potRaw = pot.getVoltage();
         deadLoops = raw < 0.03 || raw > 3.25 ? deadLoops + 1 : 0;
-        double step = Math.abs(raw - lastRaw);                      // vs the last good reading: faster than the turret can move = noise
-        boolean bad = step > POT_MAX_V_S * dt + 0.02                  // always on: a 1-loop spike is never real
+        sinceGood += dt;                                            // time since the last good reading
+        double vMax = holding ? 0 : POT_MAX_V_S;                    // holding = braked: it can not move (logs: 99 % under 6 mV)
+        boolean bad = Math.abs(raw - goodV) > vMax * sinceGood + 0.02   // faster than the turret can move
                 || POT_CHECK && (raw < 0.03 || raw > 3.25 || Math.abs(raw - potV) > GLITCH_V);
-        if (bad && raw >= 0.03 && raw <= 3.25 && ++badLoops >= 3) { potV = raw; bad = false; }   // 3 in a row: it is real
+        if (bad && raw >= 0.03 && raw <= 3.25 && ++badLoops >= 3) {                    // 3 in a row: it is real
+            potV = raw; lastDeg = Calib.turretDeg(raw); bad = false;                    // (no fake speed from the jump)
+        }
         potOk = !bad;
         if (bad) return;
         badLoops = 0;
-        lastRaw = raw;
+        double span = sinceGood;                                    // more than 1 loop after a bad reading
+        goodV = raw;
+        sinceGood = 0;
         potV += POT_ALPHA * (raw - potV);
         deg = Calib.turretDeg(potV);
-        turretVel += 0.5 * ((deg - lastDeg) / dt - turretVel);
+        turretVel += 0.5 * ((deg - lastDeg) / span - turretVel);
         lastDeg = deg;
     }
 
@@ -447,17 +468,23 @@ public abstract class TeleopLite extends OpMode {
         double tFrame = now - stale - r.getCaptureLatency() - r.getTargetingLatency();
         camFrame = true; camF = c[0]; camL = c[1]; camStale = now - tFrame;
         int j = (hI - 1 + H) % H;
-        for (int s = 0; s < H - 1 && hT[j] > tFrame; s++) j = (j - 1 + H) % H;
+        for (int s = 0; s < H - 1 && hT[j] > tFrame; s++) j = (j - 1 + H) % H;   // last loop before the picture
+        int k = (j + 1) % H;                                        // first loop after it (if there is one yet)
+        boolean after = k != hI && hT[k] > hT[j];
+        double u = after ? Math.max(0, Math.min(1, (tFrame - hT[j]) / (hT[k] - hT[j]))) : 0;
         tags = t.size();
         lastSeen = now;
         int base = t.get(0).base;
-        if (haveAim && hFast[j] > FAST_DEG_S) return;              // swinging: tags count, the point stays
-        double a = hHead[j] + Math.toRadians(hDeg[j]);              // turret direction on the field then
-        double nx = hX[j] + c[0] * Math.cos(a) - c[1] * Math.sin(a);
-        double ny = hY[j] + c[0] * Math.sin(a) + c[1] * Math.cos(a);
+        if (haveAim && Math.max(hFast[j], after ? hFast[k] : 0) > FAST_DEG_S) return;   // swinging: tags count, the point stays
+        // pose + turret AT the picture time: in between the two loops (a loop is ~20 ms: at 100 deg/s that is 2 deg)
+        double px = hX[j] + u * (hX[k] - hX[j]), py = hY[j] + u * (hY[k] - hY[j]);
+        double a = hHead[j] + u * AngleUnit.normalizeRadians(hHead[k] - hHead[j])
+                + Math.toRadians(hDeg[j] + u * (hDeg[k] - hDeg[j]));   // turret direction on the field then
+        double nx = px + c[0] * Math.cos(a) - c[1] * Math.sin(a);
+        double ny = py + c[0] * Math.sin(a) + c[1] * Math.cos(a);
         if (!haveAim || base != cellBase) nPts = 0;                   // new CELL: start the list again
-        int k = Math.max(1, Math.min(9, CELL_FRAMES));
-        if (nPts < k) nPts++;
+        int keep = Math.max(1, Math.min(9, CELL_FRAMES));
+        if (nPts < keep) nPts++;
         for (int i = nPts - 1; i > 0; i--) { ptX[i] = ptX[i - 1]; ptY[i] = ptY[i - 1]; }   // newest first
         ptX[0] = nx; ptY[0] = ny;
         fx = median(ptX, nPts);
