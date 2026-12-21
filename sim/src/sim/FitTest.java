@@ -17,6 +17,7 @@ public class FitTest {
 
     public static void main(String[] a) throws Exception {
         World.FIT = new Properties();                       // ignore any fit.properties here
+        org.firstinspires.ftc.teamcode.teleop.lite.TeleopLite.SWAP_INTAKE_STAGIU = false;   // sim robot config is not swapped
         double[] defaults = new double[KEYS.length];
         for (int j = 0; j < KEYS.length; j++) defaults[j] = World.class.getField(KEYS[j]).getDouble(null);
 

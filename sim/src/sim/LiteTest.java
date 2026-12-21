@@ -46,7 +46,8 @@ public class LiteTest {
 
     static void physics() { for (int i = 0; i < LOOP / DT; i++) { World.step(DT); World.deliver(); } }
     static void place(double xCm, double yCm, double headDeg, double potV) {
-        World.reset(); World.x = xCm * 10; World.y = yCm * 10; World.h = Math.toRadians(headDeg); World.potV = potV; }
+        World.reset(); World.x = xCm * 10; World.y = yCm * 10; World.h = Math.toRadians(headDeg); World.potV = potV;
+        World.TURRET_FRIC = 0.2; }   // SAFE's kS 0.2 was tuned on the real turret -> its friction is about 0.2
     static void check(String what, boolean ok) { System.out.printf("      %s %s%n", ok ? "PASS" : "FAIL", what); if (!ok) fails++; }
     static String tl(String k) { String v = World.tele.last.get(k); return v == null ? "-" : v; }
 
@@ -58,6 +59,7 @@ public class LiteTest {
 
     public static void main(String[] a) {
         com.qualcomm.robotcore.util.ReadWriteFile.FS.clear();
+        org.firstinspires.ftc.teamcode.teleop.lite.TeleopLite.SWAP_INTAKE_STAGIU = false;   // sim robot config is not swapped
 
         System.out.println("=== 1. TRACKING WHILE DRIVING (arc drive, camera on). Mean / max turret error, deg ===");
         TeleopLite.SOTM = false;
@@ -151,6 +153,15 @@ public class LiteTest {
         });
         System.out.printf("   high power in %d %% of loops, screen: %s%n", 100 * hi[0] / all[0], tl("Turret"));
         check("jammed: high power under 70 % of the time, STUCK shown", hi[0] < 0.7 * all[0] && tl("Turret").toLowerCase().contains("stuck"));
+
+        System.out.println("\n=== 7. SCAN: camera blocked (no CELL yet), sticky turret. It must sweep its range ===");
+        for (double fr : new double[]{0.08, 0.25, 0.35}) {
+            place(0, -150, 90, 1.03); World.TURRET_FRIC = fr;
+            final double[] lo = {9}, top = {-9};
+            run(TeleopLiteBlue::new, 12, 0, t -> { World.CAMERA_BLOCKED = true; lo[0] = Math.min(lo[0], World.potV); top[0] = Math.max(top[0], World.potV); });
+            System.out.printf("   friction %.2f: pot swept %.2f .. %.2f V (limits 0.50 .. 1.75)%n", fr, lo[0], top[0]);
+            check("scan reaches both ends (friction " + fr + ")", lo[0] < 0.60 && top[0] > 1.65);
+        }
 
         System.out.println(fails == 0 ? "\nALL PASS" : "\n" + fails + " FAIL");
     }
