@@ -1,6 +1,6 @@
 package org.firstinspires.ftc.teamcode;
 
-import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
+import android.os.Environment;
 
 import java.io.BufferedWriter;
 import java.io.File;
@@ -33,7 +33,7 @@ public class MatchLog {
     public MatchLog(String name, String header) {
         String f = "";
         if (ON) try {
-            File dir = new File(AppUtil.ROOT_FOLDER, "lite_logs");
+            File dir = new File(Environment.getExternalStorageDirectory(), "FIRST/lite_logs");   // = /sdcard/FIRST/lite_logs
             dir.mkdirs();
             File out = new File(dir, name + "_" + new SimpleDateFormat("MMdd_HHmmss", Locale.US).format(new Date()) + ".csv");
             w = new BufferedWriter(new FileWriter(out), 1 << 16);
