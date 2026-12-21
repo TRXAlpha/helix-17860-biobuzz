@@ -24,6 +24,9 @@ import java.util.Locale;
  * Never crashes the OpMode: a write error just turns the log off.
  */
 public class MatchLog {
+    /** Extra text for the first line (build, settings). Set before new MatchLog(). */
+    public static String NOTE = "";
+
     public static boolean ON = true;
     private BufferedWriter w;
     private final StringBuilder sb = new StringBuilder(512);
@@ -37,7 +40,7 @@ public class MatchLog {
             dir.mkdirs();
             File out = new File(dir, name + "_" + new SimpleDateFormat("MMdd_HHmmss", Locale.US).format(new Date()) + ".csv");
             w = new BufferedWriter(new FileWriter(out), 1 << 16);
-            w.write("# " + name + "\n" + header + "\n");
+            w.write("# " + name + (NOTE.isEmpty() ? "" : " " + NOTE) + "\n" + header + "\n");
             f = out.getPath();
         } catch (Exception e) { w = null; }
         file = f;

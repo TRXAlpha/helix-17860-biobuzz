@@ -64,7 +64,7 @@ public abstract class TeleopLite extends OpMode {
     // NO WIGGLE: on target (inside DEADBAND) the turret HOLDS: no push until the error passes HOLD_DEG (3 loops).
     // (pot noise made the error cross the deadband both ways -> kS kicks left/right = wiggle)
     // Target still: kS grows with the error up to KS_FULL_DEG (a 1 deg error gets a small push, not a full kick).
-    public static double HOLD_DEG = 1.5, HOLD_MAX_RATE = 1, KS_FULL_DEG = 2;
+    public static double HOLD_DEG = 1.5, HOLD_MAX_RATE = 5, KS_FULL_DEG = 2;
     public static double STUCK_POWER = 0.6, STUCK_MS = 700, STUCK_REST_MS = 500;   // jammed: rest the motor
     public static double POT_ALPHA = 0.6;          // pot smoothing (1 = none). Lower = smoother but later.
     public static double GLITCH_V = 0.4;           // pot jump bigger than this in one loop = bad reading
@@ -202,6 +202,8 @@ public abstract class TeleopLite extends OpMode {
         fw.setOn(true);
         presses();                                  // buttons held from INIT do not count
         clock.reset();
+        MatchLog.NOTE = String.format(java.util.Locale.US, "build 17 kP=%s kD=%s kS=%s kV=%s kI=%s LEAD_S=%s POT_CHECK=%s SOTM=%s",
+                kP, kD, kS, kV, kI, LEAD_S, POT_CHECK, SOTM);    // which code + dashboard values made this log
         log = new MatchLog(red() ? "lite_red" : "lite_blue", LOG_COLUMNS);
     }
 
@@ -395,7 +397,7 @@ public abstract class TeleopLite extends OpMode {
         lastX = x;
         lastY = y;
         if (Math.hypot(ux, uy) < MAX_ROBOT_MM_S) {                   // faster than the robot can go = bad read
-            omega = w;                                                // own rate: same source as the pose
+            omega += VEL_ALPHA * (w - omega);                         // smoothed: raw gyro noise looked like 3-10 deg/s of turning
             vx += VEL_ALPHA * (ux - vx);
             vy += VEL_ALPHA * (uy - vy);
         }
@@ -414,7 +416,8 @@ public abstract class TeleopLite extends OpMode {
         double raw = potRaw = pot.getVoltage();
         deadLoops = raw < 0.03 || raw > 3.25 ? deadLoops + 1 : 0;
         double step = Math.abs(raw - lastRaw);                      // vs the last good reading: faster than the turret can move = noise
-        boolean bad = POT_CHECK && (raw < 0.03 || raw > 3.25 || Math.abs(raw - potV) > GLITCH_V || step > POT_MAX_V_S * dt + 0.02);
+        boolean bad = step > POT_MAX_V_S * dt + 0.02                  // always on: a 1-loop spike is never real
+                || POT_CHECK && (raw < 0.03 || raw > 3.25 || Math.abs(raw - potV) > GLITCH_V);
         if (bad && raw >= 0.03 && raw <= 3.25 && ++badLoops >= 3) { potV = raw; bad = false; }   // 3 in a row: it is real
         potOk = !bad;
         if (bad) return;
