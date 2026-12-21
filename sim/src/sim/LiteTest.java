@@ -188,6 +188,29 @@ public class LiteTest {
         }
         TeleopLite.POT_CHECK = true;
 
+        System.out.println("\n=== 9. NO FALSE ALARMS: a pot that SAFE drives fine must not turn LITE's turret OFF ===");
+        String[] ok = {"noisy pot (10 mV)", "pot glitches (8 % of loops)", "pot reads +0.12 V (slipped gear)", "glitches + noise + arc drive"};
+        for (int k = 0; k < 4; k++) {
+            final int kk = k;
+            Script sc = t -> {
+                if (kk == 0) World.POT_NOISE = 0.01;
+                if (kk == 1 || kk == 3) { World.POT_MODE = 1; World.POT_NOISE = 0.006; }
+                if (kk == 2) World.POT_OFFSET = 0.12;
+                if (kk == 3) arc(t);
+            };
+            place(0, -150, 90, 1.03); run(TeleopSafeBlue::new, 10, 3, sc);
+            double safeE = sumErr / n;
+            place(0, -150, 90, 1.03); run(TeleopLiteBlue::new, 10, 3, sc);
+            System.out.printf("   %-34s mean error SAFE %.1f  LITE %.1f deg | %s%n", ok[k], safeE, sumErr / n, tl("TURRET"));
+            check(ok[k] + ": LITE stays ON and aims (mean error under 4 deg)", !tl("TURRET").startsWith("OFF") && sumErr / n < 4);
+        }
+        place(0, -150, 90, 1.79);                                  // on the hard stop, pot gear slipped: reads 1.90 V
+        final boolean[] warned = {false};
+        run(TeleopLiteBlue::new, 6, 99, t -> { World.POT_OFFSET = 0.11; warned[0] |= tl("Turret").contains("OUTSIDE"); });
+        System.out.printf("   %-34s pot now %.2f V (true) | %s | %s%n", "starts on a stop, reads 1.90 V", World.potV, tl("TURRET"), tl("Turret"));
+        check("pot reads outside the hard stops: LITE stays ON, warns, drives back inside",
+                !tl("TURRET").startsWith("OFF") && World.potV < 1.7 && warned[0]);
+
         System.out.println(fails == 0 ? "\nALL PASS" : "\n" + fails + " FAIL");
     }
 }
