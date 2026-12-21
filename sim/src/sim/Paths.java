@@ -42,7 +42,8 @@ public class Paths {
                 World.shots, Run.pct(), minHive[0], ext[0], ext[1], ext[2], ext[3]);
         System.out.println("   track every 3 s (x, y cm, heading):" + track);
         Run.check(name + ": path completed (DONE)", last.startsWith("DONE"));
-        if (!potStress) Run.check(name + ": shot before driving", World.shots > 0);
+        boolean driveOnly = name.contains("tilt jos RED");   // "auto starlight" (commit 10f2667): no shots
+        if (!potStress && !driveOnly) Run.check(name + ": shot before driving", World.shots > 0);
         Run.check(name + ": done inside the 30 s auto", last.startsWith("DONE") && Double.parseDouble(last.replaceAll(".*@([0-9.]+)s", "$1")) < 29);
         Run.check(name + ": never closer than 20 cm to the hive tags", minHive[0] > 20);
     }
