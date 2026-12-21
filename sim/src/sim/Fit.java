@@ -30,18 +30,26 @@ public class Fit {
         load(a[0]);
         boolean save = !Arrays.asList(a).contains("--no-save");
         System.out.printf("=== FIT %s: %d rows, %.1f s, loop %.1f ms ===%n", name, n, (col("t")[n - 1] - col("t")[0]) / 1000, avg(col("dt")) * 1000);
-        Properties p = fitAll();
+        Properties p = new Properties();
+        String use = System.getProperty("usefit");                       // -Dusefit=file: skip the fit (quick gain tests)
+        if (use != null) try (FileReader r = new FileReader(use)) { p.load(r); } else p = fitAll();
+        String to = System.getProperty("savefit");
+        if (to != null) try (FileWriter w = new FileWriter(to)) { p.store(w, a[0]); }
         if (save) {
             try (FileWriter w = new FileWriter("fit.properties")) { p.store(w, "fitted from " + a[0]); }
             System.out.println("   saved fit.properties (every sim test now uses it; delete it for the defaults)");
         }
         World.FIT = p;
+        double[] sl = turretSlip(); slip = sl[0];
+        System.out.printf("   TURRET ZERO: the turret really points %.0f deg from its pot angle (%.0f sightings, half of them %.0f..%.0f)%s%n", sl[0], sl[1], sl[2], sl[3],
+                Math.abs(sl[0]) > 6 ? "  -> POT GEAR SLIPPED or bad FRONT: redo the turret step of ROBOT CALIBRATION" : "");
         replay();
     }
 
     // ===================== log =====================
 
     static void load(String file) throws IOException {
+        tag = new File(file).getName().replace(".csv", "");
         List<String> lines = java.nio.file.Files.readAllLines(java.nio.file.Paths.get(file));
         String first = lines.get(0).replace("#", "").trim();      // "lite_blue build 18 kP=0.015 ..." (MatchLog.NOTE)
         name = first.split("\\s+")[0];
@@ -163,25 +171,25 @@ public class Fit {
         return pts < 3 * PIECE ? Double.NaN : e / pts;
     }
 
-    /** Shrinking grid search: 7 points a value, around the best so far, 6 rounds. Light and good enough. */
+    /** Shrinking grid search: 5 points a value, around the best so far, 12 rounds. Light and good enough. */
     static double[] search(ToDoubleFunction<double[]> f, double[] start, double[] lo, double[] hi) {
         int d = start.length;
         double[] best = start.clone(), span = new double[d];
         for (int j = 0; j < d; j++) span[j] = (hi[j] - lo[j]) / 2;
         double bestE = f.applyAsDouble(best);
-        for (int round = 0; round < 6; round++) {
+        for (int round = 0; round < 12; round++) {
             int[] idx = new int[d];
             double[] center = best.clone();
             while (true) {
                 double[] q = new double[d];
-                for (int j = 0; j < d; j++) q[j] = Math.max(lo[j], Math.min(hi[j], center[j] + (idx[j] - 3) / 3.0 * span[j]));
+                for (int j = 0; j < d; j++) q[j] = Math.max(lo[j], Math.min(hi[j], center[j] + (idx[j] - 2) / 2.0 * span[j]));
                 double e = f.applyAsDouble(q);
                 if (!Double.isNaN(e) && (Double.isNaN(bestE) || e < bestE)) { bestE = e; best = q; }
                 int j = 0;
-                while (j < d && ++idx[j] == 7) idx[j++] = 0;
+                while (j < d && ++idx[j] == 5) idx[j++] = 0;
                 if (j == d) break;
             }
-            for (int j = 0; j < d; j++) span[j] /= 2.5;
+            for (int j = 0; j < d; j++) span[j] /= 1.7;   // slow: TAU and DELAY trade against each other
         }
         return best;
     }
@@ -206,23 +214,16 @@ public class Fit {
 
     // ===================== replay =====================
 
-    /** Real teleop code, fitted sim, logged sticks + buttons. Prints sim vs robot; writes replay_<name>.csv. */
-    static void replay() throws IOException {
+    /** Real teleop code on the fitted turret, RIDING THE LOG: the sim robot is moved along the logged pose (a simulated
+     *  drive drifts away in seconds, then nothing can be compared). The Pinpoint readings are the logged ones, bad reads
+     *  included. The CELL is where the camera + pose put it. Both turrets are then judged on the same true target. */
+    static double[] replay() throws IOException {
         org.firstinspires.ftc.teamcode.MatchLog.ON = false;              // do not log the replay itself
         org.firstinspires.ftc.teamcode.teleop.lite.TeleopLite.SWAP_INTAKE_STAGIU = false;   // sim robot config is not swapped
         boolean red = name.contains("red");
-        World.reset();
-        World.FIRST_TAG = red ? 34 : 38;
-        World.OTHER_TAGS = red ? new int[]{30, 38, 42} : new int[]{30, 34, 42};
-        World.x = World.y = World.h = 0;                                  // odometry was reset at INIT: same frame
-        World.potV = col("potRaw")[0];
-        int seen = -1;
-        for (int i = 0; i < n && seen < 0; i++) if (((int) col("flags")[i] & 8) != 0) seen = i;
-        if (seen >= 0) { World.HX = col("fx")[seen]; World.HY = col("fy")[seen]; }
-        else { World.HX = 1e6; World.HY = 1e6; }                          // never saw the CELL
         for (String kv : note.split("\\s+")) {                      // the values the robot ran (build note on line 1)
             String[] p = kv.split("=");
-            if (p.length != 2) continue;
+            if (p.length != 2 || USE_CODE_GAINS) continue;
             try {
                 double d = p[1].equals("true") ? 1 : p[1].equals("false") ? 0 : Double.parseDouble(p[1]);
                 if (p[0].equals("FRONT")) org.firstinspires.ftc.teamcode.Calib.V_FRONT = World.V_FRONT = d;
@@ -234,39 +235,159 @@ public class Fit {
                 }
             } catch (Exception ignored) { }                               // not in this build: keep the code value
         }
+        for (String k : System.getProperties().stringPropertyNames()) if (k.startsWith("set.")) try {   // -Dset.kP=0.02: try another value
+            org.firstinspires.ftc.teamcode.teleop.lite.TeleopLite.class.getField(k.substring(4)).setDouble(null, Double.parseDouble(System.getProperty(k)));
+        } catch (Exception e) { throw new RuntimeException(k, e); }
+        World.reset();
+        World.PIVOT_FWD = PIVOT; World.TURRET_SLIP = slip;
+        World.FIRST_TAG = red ? 34 : 38;
+        World.SECOND_TAG = red ? 30 : 42; World.OTHER_TAGS = new int[]{World.SECOND_TAG};
+        double[] t = col("t"), X = despike(col("x"), 40), Y = despike(col("y"), 40), Hd = despike(unwrap(col("head")), 0.12);
+        double[] cl = col("cell");
+        double[][] cell = trueCell(t, X, Y, Hd, cl == null ? -1 : World.FIRST_TAG), other = trueCell(t, X, Y, Hd, World.SECOND_TAG);
+        java.lang.reflect.Field own;
+        try { own = org.firstinspires.ftc.teamcode.teleop.lite.TeleopLite.class.getDeclaredField("cellBase"); own.setAccessible(true); } catch (Exception e) { throw new RuntimeException(e); }
+        World.potV = col("potRaw")[0];
+        World.HX = World.HY = World.HX2 = World.HY2 = 1e6;
         OpMode op = red ? new TeleopLiteRed() : new TeleopLiteBlue();
         op.init();
-        for (int i = 0; i < 25; i++) { op.init_loop(); step(0.02); }
+        World.rideOdo(col("x")[0], col("y")[0], col("head")[0], false);
+        for (int i = 0; i < 25; i++) { op.init_loop(); World.deliver(); }
         op.start();
         double t0 = World.t;
-        double[] eDeg = new double[3], eFly = new double[3], ePos = new double[3];
-        int shots = 0;
-        StringBuilder csv = new StringBuilder("t,robotDeg,simDeg,robotFly,simFly,robotX,simX,robotY,simY,simTurret,simTags\n");
-        for (int i = 0; i + 1 < n; i++) {
+        double[] eDeg = new double[3], eFly = new double[3];
+        List<Double> robot = new ArrayList<>(), sim = new ArrayList<>(), robotMv = new ArrayList<>(), simMv = new ArrayList<>();
+        int kicks = 0, kicksR = 0; double lastP = 0, seenSince = -1;
+        StringBuilder csv = new StringBuilder("t,robotDeg,simDeg,robotErr,simErr,omega,robotFly,simFly,simTurret\n");
+        for (int i = 1; i + 1 < n; i++) {
             pad(i);
-            while ((World.t - t0) * 1000 < col("t")[i] - 0.5) step(0.001);   // same loop timing as the robot
+            double w = (Hd[i] - Hd[i - 1]) / Math.max(0.005, (t[i] - t[i - 1]) / 1000);
+            while ((World.t - t0) * 1000 < t[i] - 0.5) {                      // 1 ms steps, pose between the two log rows
+                double u = Math.max(0, Math.min(1, ((World.t - t0) * 1000 - t[i - 1]) / Math.max(1, t[i] - t[i - 1])));
+                World.ride(X[i - 1] + u * (X[i] - X[i - 1]), Y[i - 1] + u * (Y[i] - Y[i - 1]), Hd[i - 1] + u * (Hd[i] - Hd[i - 1]), 0, w, col("volts")[i]);
+                World.HX = cell[0][i]; World.HY = cell[1][i]; World.HX2 = other[0][i]; World.HY2 = other[1][i];
+                World.step(0.001); World.deliver();
+            }
+            World.ride(X[i], Y[i], Hd[i], 0, w, col("volts")[i]);
+            World.rideOdo(col("x")[i], col("y")[i], col("head")[i], ((int) col("flags")[i] >> 11 & 1) != 0);
             op.loop();
-            double sd = World.turretDeg(World.potV), rd = col("deg")[i];
-            double rf = (col("flyVelD")[i] + col("flyVelS")[i]) / 2;
-            double dp = Math.hypot(World.x - col("x")[i], World.y - col("y")[i]);
-            add(eDeg, Math.abs(sd - rd)); add(eFly, Math.abs(World.fly - rf)); add(ePos, dp);
-            csv.append(String.format(Locale.US, "%.0f,%.2f,%.2f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%s,%s%n",
-                    col("t")[i], rd, sd, rf, World.fly, col("x")[i], World.x, col("y")[i], World.y,
-                    World.tele.last.get("TURRET"), String.valueOf(World.tele.last.get("Tags / dist")).replace(",", "")));
+            double sd = World.turretDeg(World.potV), rd = col("deg")[i], p = World.m("turret").power;
+            if (Math.abs(p - lastP) > 0.8) kicks++;
+            if (Math.abs(col("turretP")[i] - col("turretP")[i - 1]) > 0.8) kicksR++;
+            lastP = p;
+            add(eFly, Math.abs(World.fly - (col("flyVelD")[i] + col("flyVelS")[i]) / 2));
+            int fl = (int) col("flags")[i], mine;
+            try { mine = own.getInt(op); } catch (Exception e) { throw new RuntimeException(e); }
+            if (cl != null && mine != cl[i]) { seenSince = t[i]; continue; }      // each aims at another CELL
+            boolean second = cl != null && cl[i] == World.SECOND_TAG;
+            double tx = second ? World.HX2 : World.HX, ty = second ? World.HY2 : World.HY;
+            boolean both = (fl & 8) != 0 && (fl & (2 | 4 | 64)) == 0 && tx < 1e5
+                    && "AIM".equals(World.tele.last.get("TURRET"));
+            if (!both) { seenSince = t[i]; continue; }                        // judged: both aim, same CELL for 1 s, not in the dead zone
+            double[] v = vel(t, X, Y, Hd, i);
+            double want = want(X[i], Y[i], Hd[i], v, tx, ty), er = norm(want - rd - slip), es = norm(want - sd - slip);
+            double reach = norm(want - slip); if (reach > 45 && reach < 170) { seenSince = t[i]; continue; }
+            csv.append(String.format(Locale.US, "%.0f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%.0f,%s%n", t[i], rd, sd, er, es, Math.toDegrees(w),
+                    (col("flyVelD")[i] + col("flyVelS")[i]) / 2, World.fly, World.tele.last.get("TURRET")));
+            if (t[i] - seenSince < 1000) continue;
+            add(eDeg, Math.abs(sd - rd));
+            robot.add(Math.abs(er)); sim.add(Math.abs(es));
+            if (Math.abs(Math.toDegrees(w)) > 20 || Math.hypot(v[0], v[1]) > 300) { robotMv.add(Math.abs(er)); simMv.add(Math.abs(es)); }
         }
         op.stop();
         org.firstinspires.ftc.teamcode.MatchLog.ON = true;
-        int robotShots = 0;
-        for (int i = 1; i < n; i++) if (col("stagiuP")[i] > 0.5 && col("stagiuP")[i - 1] <= 0.5) robotShots++;
-        System.out.printf("=== REPLAY %s (real teleop code, logged sticks, fitted sim) ===%n", name);
+        System.out.printf("=== REPLAY %s (real teleop code riding the logged robot motion) ===%n", name);
         if (!note.isEmpty()) System.out.println("   robot ran: " + note);
-        System.out.printf("   turret    mean %.2f deg      max %.1f deg%n", eDeg[0] / eDeg[2], eDeg[1]);
+        System.out.printf("   turret aim error, deg        robot: median %5.2f  p90 %5.2f    sim: median %5.2f  p90 %5.2f   (%d loops)%n", pct(robot, 50), pct(robot, 90), pct(sim, 50), pct(sim, 90), sim.size());
+        System.out.printf("   only while the robot moves   robot: median %5.2f  p90 %5.2f    sim: median %5.2f  p90 %5.2f   (%d loops)%n", pct(robotMv, 50), pct(robotMv, 90), pct(simMv, 50), pct(simMv, 90), simMv.size());
+        System.out.printf("   sim turret vs robot turret: mean %.2f deg    full-power kicks: robot %d, sim %d%n", eDeg[0] / Math.max(1, eDeg[2]), kicksR, kicks);
+        System.out.println("   turret trim learned by the code: " + World.tele.last.get("Turret trim"));
         System.out.printf("   flywheel  mean %.0f ticks/s   max %.0f%n", eFly[0] / eFly[2], eFly[1]);
-        System.out.printf("   position  mean %.0f mm         max %.0f mm (drifts: no camera on the drive)%n", ePos[0] / ePos[2], ePos[1]);
-        System.out.printf("   feed bursts: robot %d, sim %d%n", robotShots, World.shots);
         new File("out-logs").mkdirs();
-        try (FileWriter w = new FileWriter("out-logs/replay_" + name + ".csv")) { w.write(csv.toString()); }
-        System.out.println("   side by side: out-logs/replay_" + name + ".csv (open in a spreadsheet, plot robot vs sim)");
+        try (FileWriter w = new FileWriter("out-logs/replay_" + tag + ".csv")) { w.write(csv.toString()); }
+        System.out.println("   side by side: out-logs/replay_" + tag + ".csv (open in a spreadsheet, plot robot vs sim)");
+        return new double[]{eDeg[0] / Math.max(1, eDeg[2]), pct(robot, 50), pct(sim, 50), pct(robotMv, 50), pct(simMv, 50), kicksR, kicks};
+    }
+
+    static String tag = "";                                              // file name of the log
+    static double PIVOT = 70, slip = 0;                                  // turret pivot ahead of the odometry point (fitted, mm)
+    static boolean USE_CODE_GAINS = Boolean.getBoolean("codegains");      // -Dcodegains=true: ignore the logged dashboard values
+
+    /** How far the turret really points from its pot angle (deg). The CELL stands still: when the robot moves, the CELL
+     *  as seen by the camera must move the opposite way. The angle between the two = the pot error. */
+    static double[] turretSlip() {
+        double[] t = col("t"), X = despike(col("x"), 40), Y = despike(col("y"), 40), Hd = despike(unwrap(col("head")), 0.12), deg = col("deg"), fr = col("frame"), cl = col("cell");
+        List<Double> out = new ArrayList<>();
+        ArrayDeque<double[]> seen = new ArrayDeque<>();                   // t, px, py, qx, qy, cell
+        for (int i = 2; i < n; i++) {
+            if (fr[i] < 1) continue;
+            double tp = t[i] - col("camStale")[i], h = at(t, Hd, i, tp), a = h + Math.toRadians(at(t, deg, i, tp));
+            double fast = Math.abs(at(t, deg, i, tp + 10) - at(t, deg, i, tp - 10)) / 0.02 + Math.toDegrees(Math.abs(at(t, Hd, i, tp + 10) - at(t, Hd, i, tp - 10))) / 0.02;
+            if (fast > 90) continue;
+            double px = at(t, X, i, tp) + PIVOT * Math.cos(h), py = at(t, Y, i, tp) + PIVOT * Math.sin(h), f = col("camF")[i], l = col("camL")[i];
+            double[] now = {tp, px, py, f * Math.cos(a) - l * Math.sin(a), f * Math.sin(a) + l * Math.cos(a), cl == null ? 0 : cl[i]};
+            while (!seen.isEmpty() && (tp - seen.peek()[0] > 4000 || seen.peek()[5] != now[5])) seen.poll();
+            for (double[] o : seen) {
+                double mx = o[1] - px, my = o[2] - py, qx = now[3] - o[3], qy = now[4] - o[4], m = Math.hypot(mx, my), q = Math.hypot(qx, qy);
+                if (m < 400) continue;
+                double d = norm(Math.toDegrees(Math.atan2(my, mx) - Math.atan2(qy, qx)));
+                if (q > 0.75 * m && q < 1.33 * m && Math.abs(d) < 45) out.add(d);
+                break;
+            }
+            seen.add(now);
+        }
+        return new double[]{out.size() < 40 ? 0 : pct(out, 50), out.size(), pct(out, 25), pct(out, 75)};
+    }
+    static double at(double[] t, double[] v, int i, double tp) {         // v at time tp, looking back from row i
+        while (i > 0 && t[i] > tp) i--;
+        if (i + 1 >= n) return v[i];
+        return v[i] + Math.max(0, Math.min(1, (tp - t[i]) / Math.max(1, t[i + 1] - t[i]))) * (v[i + 1] - v[i]);
+    }
+
+    /** Where the CELL really was, every row: median of the corrected camera points within 0.6 s (last one if not seen). */
+    static double[][] trueCell(double[] t, double[] X, double[] Y, double[] Hd, int base) {
+        List<double[]> pts = new ArrayList<>();
+        double[] cl = col("cell");
+        for (int i = 2; i < n; i++) {
+            if (col("frame")[i] < 1 || (cl == null ? base >= 0 : cl[i] != base)) continue;
+            double tp = t[i] - col("camStale")[i], h = at(t, Hd, i, tp), a = h + Math.toRadians(at(t, col("deg"), i, tp) + slip), f = col("camF")[i], l = col("camL")[i];
+            pts.add(new double[]{tp, at(t, X, i, tp) + PIVOT * Math.cos(h) + f * Math.cos(a) - l * Math.sin(a), at(t, Y, i, tp) + PIVOT * Math.sin(h) + f * Math.sin(a) + l * Math.cos(a), cl == null ? 0 : cl[i]});
+        }
+        double[][] out = new double[2][n];
+        Arrays.fill(out[0], 1e6); Arrays.fill(out[1], 1e6);
+        int lo = 0;
+        for (int i = 0; i < n; i++) {
+            while (lo < pts.size() && pts.get(lo)[0] < t[i] - 600) lo++;
+            List<Double> a = new ArrayList<>(), b = new ArrayList<>();
+            for (int j = lo; j < pts.size() && pts.get(j)[0] < t[i] + 600; j++) { a.add(pts.get(j)[1]); b.add(pts.get(j)[2]); }
+            if (a.size() >= 3) { out[0][i] = pct(a, 50); out[1][i] = pct(b, 50); }
+            else if (i > 0) { out[0][i] = out[0][i - 1]; out[1][i] = out[1][i - 1]; }
+        }
+        return out;
+    }
+
+    /** Pivot velocity (mm/s) from the log, +/- 3 rows. */
+    static double[] vel(double[] t, double[] X, double[] Y, double[] Hd, int i) {
+        int a = Math.max(0, i - 3), b = Math.min(n - 1, i + 3); double dt = Math.max(1, t[b] - t[a]) / 1000;
+        return new double[]{(X[b] - X[a] + PIVOT * (Math.cos(Hd[b]) - Math.cos(Hd[a]))) / dt, (Y[b] - Y[a] + PIVOT * (Math.sin(Hd[b]) - Math.sin(Hd[a]))) / dt};
+    }
+    /** Where the turret should point (deg, robot frame), with the lead for shooting while moving. */
+    static double want(double x, double y, double h, double[] v, double tx, double ty) {
+        double px = x + PIVOT * Math.cos(h), py = y + PIVOT * Math.sin(h), ax = tx, ay = ty;
+        if (org.firstinspires.ftc.teamcode.teleop.lite.TeleopLite.SOTM) for (int k = 0; k < 3; k++) {
+            double tof = org.firstinspires.ftc.teamcode.teleop.lite.TeleopLite.TOF_S + org.firstinspires.ftc.teamcode.teleop.lite.TeleopLite.TOF_S_PER_M * Math.hypot(ax - px, ay - py) / 1000;
+            ax = tx - v[0] * tof; ay = ty - v[1] * tof;
+        }
+        return Math.toDegrees(Math.atan2(ay - py, ax - px) - h);
+    }
+    static double norm(double d) { return Math.toDegrees(World.wrap(Math.toRadians(d))); }
+    static double pct(List<Double> v, double p) { if (v.isEmpty()) return 0; List<Double> s = new ArrayList<>(v); Collections.sort(s); return s.get((int) Math.min(s.size() - 1, p / 100 * s.size())); }
+    static double[] unwrap(double[] h) { double[] o = h.clone(); for (int i = 1; i < o.length; i++) o[i] = o[i - 1] + World.wrap(h[i] - h[i - 1]); return o; }
+    /** Bad Pinpoint reads (one loop, then back) out: median of 3. */
+    static double[] despike(double[] v, double lim) {
+        double[] o = v.clone();
+        for (int i = 1; i + 1 < v.length; i++) { double m = Math.max(Math.min(v[i - 1], v[i]), Math.min(Math.max(v[i - 1], v[i]), v[i + 1])); if (Math.abs(v[i] - m) > lim) o[i] = m; }
+        return o;
     }
 
     static void add(double[] e, double v) { e[0] += v; e[1] = Math.max(e[1], v); e[2]++; }

@@ -40,14 +40,14 @@ public class LiteTest {
         double d = World.trueDistCm() / 100, vb = d * 1000 / (TRUE_TOF_S + TRUE_TOF_PER_M * d);
         double a = World.camHeading();
         double ux = vb * Math.cos(a) + World.v * Math.cos(World.h), uy = vb * Math.sin(a) + World.v * Math.sin(World.h);
-        double want = Math.atan2(World.HY - World.y, World.HX - World.x);
+        double want = Math.atan2(World.HY - World.py(), World.HX - World.px());
         double miss = Math.abs(Math.toDegrees(World.wrap(Math.atan2(uy, ux) - want)));
         sumMiss += miss; maxMiss = Math.max(maxMiss, miss); shots++;
     }
 
     static void physics() { for (int i = 0; i < LOOP / DT; i++) { World.step(DT); World.deliver(); } }
     static void place(double xCm, double yCm, double headDeg, double potV) {
-        World.reset(); World.x = xCm * 10; World.y = yCm * 10; World.h = Math.toRadians(headDeg); World.potV = potV;
+        World.reset(); World.x = xCm * 10; World.y = yCm * 10; World.h = Math.toRadians(headDeg); World.potV = potV; World.PIVOT_FWD = TeleopLite.PIVOT_FWD_MM;
         // the turret from the match logs (sim/fit.sh + the 21 Dec logs): power to pot V/s 2.3-2.5, friction 0.08-0.13,
         // breakaway (stiction) median 0.19, delay + lag 50-60 ms. Not the old guess "friction 0.2 = SAFE's kS".
         World.TURRET_GAIN = 2.4; World.TURRET_FRIC = 0.1; World.TURRET_STATIC = 0.18; World.TURRET_TAU = 0.02; World.TURRET_DELAY = 0.03; }
@@ -70,6 +70,9 @@ public class LiteTest {
         com.qualcomm.robotcore.util.ReadWriteFile.FS.clear();
         org.firstinspires.ftc.teamcode.teleop.lite.TeleopLite.SWAP_INTAKE_STAGIU = false;   // sim robot config is not swapped
 
+        for (String k : System.getProperties().stringPropertyNames()) if (k.startsWith("set.")) try {   // -Dset.kP=0.02: try another value
+            TeleopLite.class.getField(k.substring(4)).setDouble(null, Double.parseDouble(System.getProperty(k)));
+        } catch (Exception e) { throw new RuntimeException(k, e); }
         System.out.println("=== 1. TRACKING WHILE DRIVING (arc drive, camera on). Mean / max turret error, deg ===");
         TeleopLite.SOTM = false;
         place(0, -150, 90, 0.727); run(TeleopSafeBlue::new, 9, 2, LiteTest::arc);
@@ -390,6 +393,47 @@ public class LiteTest {
             System.out.printf("   %-17s shots in the 1 s after it died, 5 runs: %d | %s%n", dead[k], blind, tl("TURRET"));
             check(dead[k] + (k == 0 ? ": still shoots" : ": no shots"), k == 0 ? blind > 0 : blind == 0);
         }
+
+        System.out.println("\n=== 19. PINPOINT BAD READS (logs: X, Y or heading garbage for one loop; here 3 % of loops) ===");
+        for (int k = 0; k < 2; k++) {
+            place(0, -150, 90 + 20, 0.727);
+            if (k == 1) World.ODO_GLITCH = 0.03;
+            final double[] lastP = {0}, kicks = {0};
+            run(TeleopLiteBlue::new, 9, 2, t -> {
+                arc(t);
+                double p = World.m("turret").power;
+                if (t > 2 && Math.abs(p - lastP[0]) > 0.35) kicks[0]++;
+                lastP[0] = p;
+            });
+            System.out.printf("   %-10s mean error %.2f deg, max %.2f, turret power jumps (> 0.35 in a loop) %.0f in 7 s%n", k == 1 ? "bad reads" : "clean", sumErr / n, maxErr, kicks[0]);
+            if (k == 1) check("bad reads thrown out: no kicks, mean error under 2.5 deg", kicks[0] == 0 && sumErr / n < 2.5);
+        }
+
+        System.out.println("\n=== 20. POT GEAR SLIPPED 25 deg (the 21 Dec logs). The code must learn it while driving ===");
+        double[] err20 = new double[2];
+        for (int k = 0; k < 2; k++) {
+            TeleopLite.LEARN_TRIM = k == 1;
+            place(0, -170, 90 + 30, 1.0); World.TURRET_SLIP = -25;
+            run(TeleopLiteBlue::new, 24, 14, t -> {                  // forward and back past the CELL, turning a little
+                World.pad.left_stick_y = (float) (t > 1 ? (t % 4 < 2 ? 0.6 : -0.6) : 0);
+                World.pad.right_stick_x = (float) (t > 1 ? 0.25 * Math.sin(t * 1.3) : 0);
+            });
+            err20[k] = sumErr / n;
+            System.out.printf("   LEARN_TRIM %-5s mean error %.2f deg, max %.2f | trim %s%n", k == 1, err20[k], maxErr, tl("Turret trim"));
+        }
+        check("trim learned within 6 deg, error clearly smaller, warning shown", Math.abs(Double.parseDouble(tl("Turret trim").split(" ")[0]) + 25) < 6
+                && err20[1] < 0.7 * err20[0] && tl("Turret trim").contains("CALIBRATION"));
+        place(0, -170, 90 + 30, 1.0);                                 // same drive, good pot: the old trim must go away
+        run(TeleopLiteBlue::new, 24, 14, t -> { World.pad.left_stick_y = (float) (t > 1 ? (t % 4 < 2 ? 0.6 : -0.6) : 0); });
+        System.out.printf("   pot fixed again: mean error %.2f deg | trim %s%n", sumErr / n, tl("Turret trim"));
+        check("good pot: trim back under 5 deg", Math.abs(Double.parseDouble(tl("Turret trim").split(" ")[0])) < 5);
+
+        System.out.println("\n=== 21. STARING AT NOTHING (logs: up to 69 s): the CELL point is wrong, no tags in sight ===");
+        place(0, -150, 90 + 20, 0.727);
+        final boolean[] moved = {false};
+        run(TeleopLiteBlue::new, 12, 11, t -> { if (t > 2 && !moved[0]) { moved[0] = true; World.HX = 2000; World.HY = -1500; } });   // CELL now far right
+        System.out.printf("   9 s later: aim error %.2f deg | %s%n", sumErr / n, tl("TURRET"));
+        check("it searched and found the CELL again", sumErr / n < 3);
 
         System.out.println(fails == 0 ? "\nALL PASS" : "\n" + fails + " FAIL");
     }
