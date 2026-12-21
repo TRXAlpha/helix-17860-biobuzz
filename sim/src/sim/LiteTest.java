@@ -163,6 +163,31 @@ public class LiteTest {
             check("scan reaches both ends (friction " + fr + ")", lo[0] < 0.60 && top[0] > 1.65);
         }
 
+        System.out.println("\n=== 8. HARD GUARDS: the turret must never run away ===");
+        String[] cases = {"pot unplugged (reads 0 V)", "pot reads 3.3 V", "motor wired backwards", "jammed for good"};
+        for (int k = 0; k < 4; k++) {
+            for (int chk = 0; chk < 2; chk++) {
+                TeleopLite.POT_CHECK = chk == 0;
+                place(0, -150, 90 + 40, 1.03);
+                final int kk = k; final double[] slam = {0}, full = {0};
+                run(TeleopLiteBlue::new, 8, 99, t -> {
+                    if (kk == 0) World.POT_MODE = 2;
+                    if (kk == 1) World.POT_OFFSET = 3.3 - World.potV + 0 * t;
+                    if (kk == 2) World.TURRET_BACKWARDS = true;
+                    if (kk == 3) World.TURRET_JAMMED = t > 0.5;
+                    if ((kk == 3 || t > 2) && Math.abs(World.m("turret").power) > 0.5) full[0] += 0.02;   // jam: all of it
+                    if (World.potV <= 0.451 || World.potV >= 1.799) slam[0] += 0.02;          // seconds on a hard stop
+                });
+                System.out.printf("   %-26s POT_CHECK %-5s high power after 2 s: %.2f s, on a hard stop: %.2f s | %s%n",
+                        cases[k], TeleopLite.POT_CHECK, full[0], slam[0], tl("TURRET"));
+                if (k < 3) check(cases[k] + " (POT_CHECK " + TeleopLite.POT_CHECK + "): under 0.5 s of high power after 2 s, under 0.5 s on a hard stop",
+                        full[0] < 0.5 && slam[0] < 0.5);
+                else check("jammed: OFF after " + TeleopLite.STUCK_LIMIT + " tries, under 2.5 s of high power in all",
+                        full[0] < 2.5 && tl("TURRET").startsWith("OFF: stuck"));
+            }
+        }
+        TeleopLite.POT_CHECK = true;
+
         System.out.println(fails == 0 ? "\nALL PASS" : "\n" + fails + " FAIL");
     }
 }

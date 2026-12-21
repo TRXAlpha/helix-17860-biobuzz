@@ -64,7 +64,12 @@ public abstract class TeleopLite extends OpMode {
     public static double STUCK_POWER = 0.6, STUCK_MS = 700, STUCK_REST_MS = 500;   // jammed: rest the motor
     public static double POT_ALPHA = 0.6;          // pot smoothing (1 = none). Lower = smoother but later.
     public static double GLITCH_V = 0.4;           // pot jump bigger than this in one loop = bad reading
-    public static boolean POT_CHECK = false;       // false = trust every pot reading (no POT BAD, turret never stops for it)
+    public static boolean POT_CHECK = true;        // false = trust jumpy pot readings (the hard guards below stay on)
+    // HARD GUARDS (always on): turret power 0 if the pot reads outside the hard stops (unplugged / wrong port),
+    // turret OFF until Share if it moves the WRONG WAY for its power, or gets stuck STUCK_LIMIT times.
+    public static double POT_MIN_V = 0.40, POT_MAX_V = 1.85;   // hard stops are 0.46 / 1.79 V
+    public static double WRONG_WAY_V = 0.05;                   // moved this far against the power -> OFF
+    public static int STUCK_LIMIT = 3;
     // ---- intake + stagiu (read in INIT: restart the OpMode after a change) ----
     // SWAP: the robot config has the "intake" and "stagiu" names on each other's motor.
     // REVERSED: that motor still runs the wrong way. + = balls IN / UP.
@@ -99,7 +104,9 @@ public abstract class TeleopLite extends OpMode {
     private double potV, deg, lastDeg, turretVel, target, rate, minDeg, maxDeg, scanDir = 1, iSum;
     private boolean potOk = true, saturated;
     private int badLoops, stalls;
-    private double stuckDeg, stuckSince = -1, restUntil, lastScreen;
+    private double lastP, pushMs, pushSign;
+    private double stuckDeg, stuckSince = -1, restUntil, lastScreen, lastRaw = -1, wrongV;
+    private String turretOff = "";                          // not empty = turret OFF until Share, and why
     // CELL
     private boolean haveAim;
     private double fx, fy, aimDist, lastSeen = -1e9, lastStale = 1e9;
@@ -213,7 +220,7 @@ public abstract class TeleopLite extends OpMode {
         if (pr[5]) fw.setOn(!fw.isOn());
         if (pr[6]) autoFire = !autoFire;
         if (pr[7]) frozen = !frozen;
-        if (gamepad1.share) { haveAim = false; tags = 0; }
+        if (gamepad1.share) { haveAim = false; tags = 0; turretOff = ""; stalls = 0; wrongV = 0; }
 
         // ---------- turret ----------
         aim(dt);                                    // STEPS 2-4 -> target, rate
@@ -226,10 +233,24 @@ public abstract class TeleopLite extends OpMode {
         p *= 12.0 / volts;                                          // same push on a full or a tired battery
         p = -Math.max(-MAX_POWER, Math.min(MAX_POWER, p));         // + deg (left) = lower pot volts
         if ((potV >= Calib.V_LIMIT_MAX && p > 0) || (potV <= Calib.V_LIMIT_MIN && p < 0)) p = 0;   // end stops
-        // jammed: high power but under 2 deg of motion for STUCK_MS -> motor off for STUCK_REST_MS
+        // HARD GUARDS. Blocked -> no power, and no stuck / wrong-way counting (nothing is pushing).
+        boolean potInRange = potRaw >= POT_MIN_V && potRaw <= POT_MAX_V;
+        boolean blocked = !potOk || !potInRange || frozen || now < restUntil || !turretOff.isEmpty();
+        if (blocked) { p = 0; stuckSince = now; stuckDeg = deg; }
+        // jammed: high power but under 2 deg of motion for STUCK_MS -> rest; STUCK_LIMIT times -> OFF
         if (Math.abs(p) < STUCK_POWER || Math.abs(deg - stuckDeg) > 2) { stuckDeg = deg; stuckSince = now; }
-        else if (now - stuckSince > STUCK_MS) { restUntil = now + STUCK_REST_MS; stuckSince = now; stalls++; }
-        if (!potOk || frozen || now < restUntil) p = 0;
+        else if (now - stuckSince > STUCK_MS) {
+            restUntil = now + STUCK_REST_MS; stuckSince = now;
+            if (++stalls >= STUCK_LIMIT) turretOff = "stuck " + stalls + "x";
+        }
+        // wrong way: motor + must raise the pot volts. Moving against the power = backwards motor or bad pot.
+        // (counted only after 150 ms of the same push: braking against coasting is normal)
+        if (Math.abs(lastP) > 0.4 && Math.signum(lastP) == pushSign) pushMs += dt * 1000; else { pushMs = 0; wrongV = 0; }
+        pushSign = Math.signum(lastP);
+        if (lastRaw >= 0 && pushMs > 150) wrongV = Math.max(0, wrongV - pushSign * (potRaw - lastRaw));
+        if (wrongV > WRONG_WAY_V) { turretOff = "moved the WRONG WAY (motor direction / pot)"; p = 0; }
+        lastRaw = potRaw;
+        lastP = p;
         turret.setPower(p);
 
         // ---------- flywheel ----------
@@ -281,7 +302,9 @@ public abstract class TeleopLite extends OpMode {
         // ---------- screen (10 times a second is enough, and keeps the loop fast) ----------
         if (now - lastScreen < 100) return;
         lastScreen = now;
-        telemetry.addData("TURRET", fixed ? "FIXED " + fixedName : frozen ? "FROZEN (R1)" : haveAim ? "AIM" : "SCAN");
+        telemetry.addData("TURRET", !turretOff.isEmpty() ? "OFF: " + turretOff + " - Share to retry"
+                : potRaw < POT_MIN_V || potRaw > POT_MAX_V ? String.format("OFF: pot reads %.2f V - check wire / config port", potRaw)
+                : fixed ? "FIXED " + fixedName : frozen ? "FROZEN (R1)" : haveAim ? "AIM" : "SCAN");
         telemetry.addData("AUTO-FIRE", autoFire ? "ON" : "OFF - hold R2");
         telemetry.addData("SHOOT", deadMan ? "L2 DEAD MAN" : r2 ? (feed ? "R2: FIRING" : "R2: waiting") : why);
         telemetry.addData("Speed", "%.0f / %.0f", fw.getVelocity(), fw.getTarget());
