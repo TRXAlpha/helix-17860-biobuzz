@@ -15,7 +15,8 @@ public class World {
 
     // ---- truth ----
     public static double x, y, h, v, omega;                 // robot pose (field), forward speed, yaw rate
-    public static double potV = 1.03, potW = 0;             // turret pot volts + V/s
+    public static double potV = 1.1, potW = 0;              // turret pot volts + V/s
+    public static final double STOP_LO = 0.46, STOP_HI = 1.84;   // turret hard stops, pot volts (logs: it slams at 1.84 V)
     public static double fly = 0;                           // flywheel tps
     public static double vbat = 12.6, iTot = 0;
     // ---- params ----
@@ -33,6 +34,10 @@ public class World {
     public static double DRIVE_MAX = 1500, TRACK = 380;     // mm/s at 12 V, track width
     public static double DRIVE_FRIC = 0.05, TURN_FRIC = 0.25;  // power lost to friction (skid-steer turning is hard)
     public static double TURRET_GAIN = 2.5, TURRET_TAU = 0.05, DRIVE_TAU_S = 0.12;                 // V/s at power 1 (pot space)
+    // dead time from turret power to motion (hub, motor, gear play). The match logs: DELAY + TAU = 50-60 ms, and the
+    // DELAY is what makes a too-strong turret loop shake. LiteTest uses the logs' turret (LiteTest.place).
+    public static double TURRET_DELAY = 0;
+    private static final double[] turretCmd = new double[1024]; private static int turretK;
     public static double FLY_VPV = 183, FLY_FRIC_V = 0.4, FLY_TAU = 0.6;  // tps per volt, friction volts, time const
     public static double FLY_NOISE = 5, FLY_LAG = 0;                      // encoder speed: noise (tps, 1 sigma), lag (s)
     public static double flyMeas = 0;
@@ -66,7 +71,7 @@ public class World {
     public static Object device(String n){ Object o = dev.get(n); if (o == null) throw new RuntimeException("no device " + n); return o; }
     static Motor m(String n){ return (Motor) dev.get(n); }
 
-    public static int POT_MODE = 0;            // 0 good, 1 random spikes (bad contact), 2 dead (reads 0 V)
+    public static int POT_MODE = 0;            // 0 good, 1 random spikes (bad contact), 2 dead (reads 0 V), 3 small 1-loop spikes
     public static double POT_OFFSET = 0;       // slipped pot: reads this many volts off (smoothly)
     public static double POT_NOISE = 0.002;    // V, pot noise (1 sigma)
     public static double TURRET_STATIC = 0;    // power to break a STOPPED turret free (stiction; 0 = same as FRIC)
@@ -76,10 +81,11 @@ public class World {
     public static double potVolts(){
         if (POT_MODE == 2) return 0.0;
         if (POT_MODE == 1 && rnd.nextDouble() < 0.08) return potV + (rnd.nextBoolean() ? 1 : -1) * (0.5 + rnd.nextDouble());
+        if (POT_MODE == 3 && rnd.nextDouble() < 0.02) return potV + (rnd.nextBoolean() ? 1 : -1) * (0.05 + 0.1 * rnd.nextDouble());   // logs: 0.02-0.16 V
         return potV + POT_OFFSET + rnd.nextGaussian()*POT_NOISE; }
 
     // ---- turret angle model = same pot formula as the code (assumes calibration is right) ----
-    public static double V_FRONT = 0.663, V_CENTER = 1.030, V_BACK = 1.500; public static boolean LATERAL_IS_LEFT = false;
+    public static double V_FRONT = 0.727, V_CENTER = 1.100, V_BACK = 1.597; public static boolean LATERAL_IS_LEFT = false;
     public static double turretDeg(double volts){
         double p = potAngleDeg(volts), pC = potAngleDeg(V_CENTER);
         double old = p <= pC ? (p - pC) / (pC - potAngleDeg(V_BACK)) * 90.0 : (p - pC) / (potAngleDeg(V_FRONT) - pC) * 90.0;
@@ -121,12 +127,13 @@ public class World {
         double c = Math.cos(-oh), s = Math.sin(-oh);
         if (!ODO_FROZEN) { odx += dxr*c - dyr*s; ody += dxr*s + dyr*c; odh = wrap(h - oh + ODO_HEAD_DRIFT*t); }
         // turret
-        double p = m("turret").power * (TURRET_BACKWARDS ? -1 : 1); double pe = Math.abs(p) < TURRET_FRIC ? 0 : p - Math.copySign(TURRET_FRIC, p);
+        turretCmd[turretK++ & 1023] = m("turret").power;               // power history (dead time)
+        double p = turretCmd[(turretK - 1 - (int) Math.round(TURRET_DELAY / dt)) & 1023] * (TURRET_BACKWARDS ? -1 : 1); double pe = Math.abs(p) < TURRET_FRIC ? 0 : p - Math.copySign(TURRET_FRIC, p);
         boolean stuckNow = TURRET_STATIC > TURRET_FRIC && Math.abs(potW) < 0.01 && Math.abs(p) < TURRET_STATIC;   // stopped: stiction holds it
         if (stuckNow) { pe = 0; potW = 0; }
         potW += (pe*TURRET_GAIN*vbat/12 - potW) * dt / TURRET_TAU;
         if (TURRET_JAMMED) potW = 0;
-        potV += potW*dt; if (potV < 0.45) { potV = 0.45; potW = 0; } if (potV > 1.8) { potV = 1.8; potW = 0; }
+        potV += potW*dt; if (potV < STOP_LO) { potV = STOP_LO; potW = 0; } if (potV > STOP_HI) { potV = STOP_HI; potW = 0; }
         double iTur = Math.abs(p)*4;
         // flywheel (turelaD/S share one wheel)
         double pf = m("turelaD").power;
@@ -190,10 +197,10 @@ public class World {
     public static double wrap(double a){ return Math.atan2(Math.sin(a), Math.cos(a)); }
 
     public static void reset(){
-        t = 0; x = y = h = v = omega = 0; potV = 1.03; potW = 0; fly = 0; flyMeas = 0; FLY_NOISE = 5; FLY_LAG = 0; vbat = VOC; iTot = 0; nextFrame = 0; llLatest = null;
+        t = 0; x = y = h = v = omega = 0; potV = 1.1; potW = 0; fly = 0; flyMeas = 0; FLY_NOISE = 5; FLY_LAG = 0; vbat = VOC; iTot = 0; nextFrame = 0; llLatest = null;
         pend.clear(); pendR.clear(); shots = 0; shotAimMax = 0; shotPct.clear(); feedT = 0; pad = new Gamepad(); tele = new Tele(); rnd = new Random(1);
         for (Object o : dev.values()) if (o instanceof Motor) { ((Motor) o).power = 0; ((Motor) o).dir = DcMotorSimple.Direction.FORWARD; ((Motor) o).amps = 0; ((Motor) o).zpb = DcMotor.ZeroPowerBehavior.FLOAT; }
-        CAMERA_BLOCKED = false;
+        CAMERA_BLOCKED = false; java.util.Arrays.fill(turretCmd, 0); turretK = 0;
         POT_MODE = 0; POT_OFFSET = 0; POT_NOISE = 0.002; TURRET_STATIC = 0; BAD_FRAMES = 0; TURRET_FRIC = 0.08; LL_TIME_ERR = 0; TURRET_JAMMED = false; TURRET_BACKWARDS = false; ODO_FROZEN = false; ODO_FAULT = false;
         applyFit(); vbat = VOC;
     }
