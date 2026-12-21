@@ -27,6 +27,7 @@ public class World {
     public static double ODO_SCALE = 1.0, ODO_HEAD_DRIFT = 0;   // odometry errors (scale, rad/s)
     public static double HX = 0, HY = 0, ROW = 0;           // CELL center (field) + row direction (rad)
     public static int FIRST_TAG = 38;                       // blue audience by default
+    public static int SECOND_TAG = 0; public static double HX2 = 0, HY2 = 0;   // the other CELL's first tag + place (0 = none)
     public static int[] OTHER_TAGS = {30, 34, 42};          // other clusters (placed elsewhere)
     public static boolean CAMERA_BLOCKED = false, DEBUG = false;
     public static double BAD_FRAMES = 0;                    // share of camera frames that are wrong (range +/-25 %, angle +/-6 deg)
@@ -45,8 +46,18 @@ public class World {
     // ---- odometry frame ----
     static double ox, oy, oh, odx, ody, odh;               // origin at reset, odometry reading
     public static void odoReset(){ ox = x; oy = y; oh = h; odx = ody = odh = 0; }
-    public static void odoRead(){}
-    public static Pose2D odoPose(){ return new Pose2D(odx, ody, wrap(odh)); }
+    /** Bad Pinpoint reads (match logs): for one loop X, Y or the heading is 0 or garbage; the driver flags about half of them. */
+    public static double ODO_GLITCH = 0;                   // part of the reads that are bad
+    static double gx, gy, gh;
+    public static void odoRead(){
+        gx = odx; gy = ody; gh = odh;
+        if (ODO_GLITCH > 0 && rnd.nextDouble() < ODO_GLITCH) {
+            int k = rnd.nextInt(3);
+            if (k == 0) gx = 0; else if (k == 1) gy = 0; else gh = odh + (rnd.nextBoolean() ? 1 : -1) * (0.3 + 1.7 * rnd.nextDouble());
+            ODO_BAD_READ = rnd.nextBoolean();
+        } else if (ODO_GLITCH > 0) ODO_BAD_READ = false;
+    }
+    public static Pose2D odoPose(){ return new Pose2D(gx, gy, wrap(gh)); }
 
     // ---- shots ----
     public static int shots = 0; public static List<Double> shotPct = new ArrayList<>(); public static double feedT = 0;
@@ -92,12 +103,20 @@ public class World {
         double d = 90.0 - old; return LATERAL_IS_LEFT ? d : -d; }
     static double potAngleDeg(double volts){ if (volts < 1e-3) return 270.0; double b = 270.0*volts+445.5, c = 120285.0-36450.0*volts; return (b-Math.sqrt(b*b-4.0*volts*c))/(2.0*volts); }
 
-    public static double camHeading(){ return h + Math.toRadians(turretDeg(potV)); }
+    /** Turret pivot ahead of the odometry point (mm); pot gear slipped: the turret really points this many deg left of the pot angle. */
+    public static double PIVOT_FWD = 0, TURRET_SLIP = 0;
+    public static double px(){ return x + PIVOT_FWD * Math.cos(h); }
+    public static double py(){ return y + PIVOT_FWD * Math.sin(h); }
+    public static double camHeading(){ return h + Math.toRadians(turretDeg(potV) + TURRET_SLIP); }
+    /** Put the robot at a logged pose (Fit replay). o* = what the Pinpoint reports. */
+    public static void ride(double nx, double ny, double nh, double nv, double nw, double volts){ x = nx; y = ny; h = nh; v = nv; omega = nw; vbat = volts; }
+    public static void rideOdo(double rx, double ry, double rh, boolean fault){ odx = rx; ody = ry; odh = rh; ODO_BAD_READ = fault; }
+    public static boolean ODO_BAD_READ = false;
     public static double[] tagPos(int i){ double[] off = {-165.1,-69.85,69.85,165.1}; return new double[]{HX + off[i]*Math.cos(ROW), HY + off[i]*Math.sin(ROW)}; }
 
     /** True aim error (deg) = turret direction vs direction pivot -> CELL center. */
-    public static double aimErr(){ double want = Math.atan2(HY - y, HX - x); return Math.toDegrees(wrap(want - camHeading())); }
-    public static double trueDistCm(){ return Math.hypot(HX - x, HY - y) / 10.0; }
+    public static double aimErr(){ double want = Math.atan2(HY - py(), HX - px()); return Math.toDegrees(wrap(want - camHeading())); }
+    public static double trueDistCm(){ return Math.hypot(HX - px(), HY - py()) / 10.0; }
 
     // ---- physics step ----
     public static void step(double dt){
@@ -163,7 +182,7 @@ public class World {
     static void frame(){
         LLResult r = new LLResult(); r.tFrame = t + LL_TIME_ERR;   // reported capture time (can be wrong)
         if (!CAMERA_BLOCKED) {
-            double ch = camHeading(), cxp = x + CAM_FWD*Math.cos(ch), cyp = y + CAM_FWD*Math.sin(ch);
+            double ch = camHeading(), cxp = px() + CAM_FWD*Math.cos(ch), cyp = py() + CAM_FWD*Math.sin(ch);
             double pr = Math.toRadians(CAM_PITCH_TRUE);
             boolean bad = BAD_FRAMES > 0 && rnd.nextDouble() < BAD_FRAMES; double badScale = bad ? 1 + (rnd.nextBoolean() ? 0.25 : -0.25) : 1, badTx = bad ? (rnd.nextBoolean() ? 6 : -6) : 0;   // bad frame: range + angle off
             List<int[]> all = new ArrayList<>();
@@ -172,7 +191,8 @@ public class World {
             for (int[] tg : all) {
                 double tx0, ty0;
                 if (tg[2] == 0) { double[] q = tagPos(tg[1]); tx0 = q[0]; ty0 = q[1]; }
-                else { tx0 = HX + 3000 + tg[0]*10; ty0 = HY + 2000; }      // other clusters far away
+                else if (tg[0] - tg[1] == SECOND_TAG) { tx0 = HX2 + tagPos(tg[1])[0] - HX; ty0 = HY2; }   // the alliance's other CELL
+                else { tx0 = tagPos(tg[1])[0] + 3000; ty0 = tagPos(tg[1])[1] + 2000; }      // other clusters far away
                 double dx = tx0 - cxp, dy = ty0 - cyp, dz = TAG_H - CAM_H;
                 double f = dx*Math.cos(ch) + dy*Math.sin(ch), lft = -dx*Math.sin(ch) + dy*Math.cos(ch);
                 double zc = f*Math.cos(pr) + dz*Math.sin(pr), up = -f*Math.sin(pr) + dz*Math.cos(pr), xc = -lft;
@@ -200,7 +220,7 @@ public class World {
         t = 0; x = y = h = v = omega = 0; potV = 1.1; potW = 0; fly = 0; flyMeas = 0; FLY_NOISE = 5; FLY_LAG = 0; vbat = VOC; iTot = 0; nextFrame = 0; llLatest = null;
         pend.clear(); pendR.clear(); shots = 0; shotAimMax = 0; shotPct.clear(); feedT = 0; pad = new Gamepad(); tele = new Tele(); rnd = new Random(1);
         for (Object o : dev.values()) if (o instanceof Motor) { ((Motor) o).power = 0; ((Motor) o).dir = DcMotorSimple.Direction.FORWARD; ((Motor) o).amps = 0; ((Motor) o).zpb = DcMotor.ZeroPowerBehavior.FLOAT; }
-        CAMERA_BLOCKED = false; java.util.Arrays.fill(turretCmd, 0); turretK = 0;
+        CAMERA_BLOCKED = false; SECOND_TAG = 0; PIVOT_FWD = 0; TURRET_SLIP = 0; ODO_BAD_READ = false; ODO_GLITCH = 0; java.util.Arrays.fill(turretCmd, 0); turretK = 0;
         POT_MODE = 0; POT_OFFSET = 0; POT_NOISE = 0.002; TURRET_STATIC = 0; BAD_FRAMES = 0; TURRET_FRIC = 0.08; LL_TIME_ERR = 0; TURRET_JAMMED = false; TURRET_BACKWARDS = false; ODO_FROZEN = false; ODO_FAULT = false;
         applyFit(); vbat = VOC;
     }

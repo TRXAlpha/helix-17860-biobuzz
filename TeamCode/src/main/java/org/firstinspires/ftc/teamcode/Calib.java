@@ -25,7 +25,8 @@ public class Calib {
     public static double SHOT_SPEED = 1120;             // ticks/s, one fixed speed for every shot
 
     // ---- turret pot volts (README). FRONT, RIGHT, BACK also set the volts -> angle math ----
-    // Defaults = the robot's own values (robot_calib.txt and the autos: 0.727 / 1.1 / 1.597; the match logs agree).
+    // Defaults = robot_calib.txt and the autos. NOT proven right: the 21 Dec logs show the turret 14-38 deg off these
+    // (pot gear slipped?). Run ROBOT CALIBRATION. TeleopLite learns the rest while driving (TRIM).
     public static double V_FRONT = 0.727, V_RIGHT = 1.100, V_BACK = 1.597;
     public static double V_LEFT = 0.520;                // a target only (full 90 deg left is not reachable)
 
