@@ -68,6 +68,7 @@ public abstract class TeleopLite extends OpMode {
     public static double STUCK_POWER = 0.6, STUCK_MS = 700, STUCK_REST_MS = 500;   // jammed: rest the motor
     public static double POT_ALPHA = 0.6;          // pot smoothing (1 = none). Lower = smoother but later.
     public static double GLITCH_V = 0.4;           // pot jump bigger than this in one loop = bad reading
+    public static double POT_MAX_V_S = 2.5;        // the turret can't move the pot faster (about 520 deg/s): faster = noise
     public static boolean POT_CHECK = true;        // false = trust jumpy pot readings (the hard guards below stay on)
     // HARD GUARDS (always on): turret power 0 if the pot has no signal (0 V / 3.3 V, same test as SAFE),
     // turret OFF until Share if it moves the WRONG WAY for its power, or gets stuck STUCK_LIMIT times.
@@ -94,6 +95,8 @@ public abstract class TeleopLite extends OpMode {
     public static boolean SOTM = true;
     public static double TOF_S = 0.25, TOF_S_PER_M = 0.15;   // ball flight time = TOF_S + TOF_S_PER_M * meters
     public static double VEL_ALPHA = 0.3;                    // robot velocity smoothing (1 = none)
+    public static double LEAD_S = 0.04, LEAD_MAX_DEG = 4;    // aim this far ahead: the logs show the turret ~43 ms late
+    public static double WRAP_HYST_DEG = 50;                 // CELL behind the dead zone: stay at this end until clearly nearer the other
     public static double SOTM_MAX_MM_S = 1200;               // auto-fire waits above this robot speed
 
     protected abstract boolean red();
@@ -113,7 +116,7 @@ public abstract class TeleopLite extends OpMode {
     private int cellBase = -1, nPts;
     private final double[] ptX = new double[9], ptY = new double[9];
     // turret (deg, + = left, 0 = front)
-    private double potV, deg, lastDeg, turretVel, target, rate, minDeg, maxDeg, scanDir = 1, iSum;
+    private double potV, lastRaw, deg, lastDeg, turretVel, target, rate, minDeg, maxDeg, scanDir = 1, iSum;
     private boolean potOk = true, saturated, holding;
     private int badLoops, deadLoops, wrongLoops, outLoops, stalls;
     private double lastP, pushMs, pushSign;
@@ -176,7 +179,7 @@ public abstract class TeleopLite extends OpMode {
         double a = Calib.turretDeg(Calib.V_LIMIT_MIN), b = Calib.turretDeg(Calib.V_LIMIT_MAX);
         minDeg = Math.min(a, b);
         maxDeg = Math.max(a, b);
-        potV = pot.getVoltage();
+        potV = lastRaw = pot.getVoltage();
         deg = lastDeg = target = Calib.turretDeg(potV);
     }
 
@@ -254,7 +257,8 @@ public abstract class TeleopLite extends OpMode {
         if ((potV >= Calib.V_LIMIT_MAX && p > 0) || (potV <= Calib.V_LIMIT_MIN && p < 0)) p = 0;   // end stops
         // HARD GUARDS. Blocked -> no power, and no stuck / wrong-way counting (nothing is pushing).
         boolean potDead = deadLoops >= 3;                           // 0 V / 3.3 V for 3 loops: no signal
-        boolean blocked = !potOk || potDead || frozen || now < restUntil || !turretOff.isEmpty();
+        // one bad pot loop: keep pushing on the last good angle. 2+ in a row: stop.
+        boolean blocked = badLoops >= 2 || potDead || frozen || now < restUntil || !turretOff.isEmpty();
         if (blocked) { p = 0; stuckSince = now; stuckDeg = deg; }
         // jammed: high power but under 2 deg of motion for STUCK_MS -> rest; STUCK_LIMIT times -> OFF
         if (Math.abs(p) < STUCK_POWER || Math.abs(deg - stuckDeg) > 2) { stuckDeg = deg; stuckSince = now; }
@@ -370,7 +374,10 @@ public abstract class TeleopLite extends OpMode {
         target = reachable(want);
         saturated = Math.abs(AngleUnit.normalizeDegrees(want - target)) > 0.5;
         // STEP 3: how fast that angle changes = the point drifting across (driving) minus the robot's turn
-        if (!saturated) rate = Math.toDegrees((dy * vx - dx * vy) / r2 - omega);
+        if (saturated) return;
+        rate = Math.toDegrees((dy * vx - dx * vy) / r2 - omega);
+        if (Math.abs(target - deg) < 10)                            // tracking (not a big swing): lead, the turret is a bit late
+            target = clampDeg(target + Math.max(-LEAD_MAX_DEG, Math.min(LEAD_MAX_DEG, rate * LEAD_S)));
     }
 
     // ===================== sensors =====================
@@ -406,11 +413,13 @@ public abstract class TeleopLite extends OpMode {
     private void readPot(double dt) {
         double raw = potRaw = pot.getVoltage();
         deadLoops = raw < 0.03 || raw > 3.25 ? deadLoops + 1 : 0;
-        boolean bad = POT_CHECK && (raw < 0.03 || raw > 3.25 || Math.abs(raw - potV) > GLITCH_V);
-        if (bad && raw >= 0.03 && raw <= 3.25 && ++badLoops >= 3) { potV = raw; bad = false; }
+        double step = Math.abs(raw - lastRaw);                      // vs the last good reading: faster than the turret can move = noise
+        boolean bad = POT_CHECK && (raw < 0.03 || raw > 3.25 || Math.abs(raw - potV) > GLITCH_V || step > POT_MAX_V_S * dt + 0.02);
+        if (bad && raw >= 0.03 && raw <= 3.25 && ++badLoops >= 3) { potV = raw; bad = false; }   // 3 in a row: it is real
         potOk = !bad;
         if (bad) return;
         badLoops = 0;
+        lastRaw = raw;
         potV += POT_ALPHA * (raw - potV);
         deg = Calib.turretDeg(potV);
         turretVel += 0.5 * ((deg - lastDeg) / dt - turretVel);
@@ -460,14 +469,13 @@ public abstract class TeleopLite extends OpMode {
 
     private double clampDeg(double a) { return Math.max(minDeg, Math.min(maxDeg, a)); }
 
-    /** Closest reachable turret angle to want (tries want and want +/- 360). */
+    /** Turret angle for want (tries want and want +/- 360). In the dead zone: the end the turret is at,
+     *  until the other end is WRAP_HYST_DEG nearer. Without this the turret slams 258 deg end to end. */
     private double reachable(double want) {
-        double best = 0, bestOut = Double.MAX_VALUE;
-        for (int k = -1; k <= 1; k++) {
-            double a = want + 360.0 * k, out = Math.abs(a - clampDeg(a));
-            if (out < bestOut) { bestOut = out; best = clampDeg(a); }
-        }
-        return best;
+        for (int k = -1; k <= 1; k++) { double a = want + 360.0 * k; if (a >= minDeg && a <= maxDeg) return a; }
+        double toMax = Math.abs(AngleUnit.normalizeDegrees(want - maxDeg)), toMin = Math.abs(AngleUnit.normalizeDegrees(want - minDeg));
+        if (Math.abs(deg - maxDeg) < Math.abs(deg - minDeg)) return toMax <= toMin + WRAP_HYST_DEG ? maxDeg : minDeg;
+        return toMin <= toMax + WRAP_HYST_DEG ? minDeg : maxDeg;
     }
 
     private static double median(double[] a, int n) {
