@@ -1,10 +1,10 @@
 // Waggle: the app. Data flow: refresh() -> readEvent() -> draw(). Every screen is one function that returns HTML.
 import { Q, SEASON, day, newEvents } from './ftcscout.js';
 import { Season } from './season.js';
-import { readEvent, pickEvent } from './event.js';
+import { readEvent, pickEvent, playable } from './event.js';
 import { forMatch, forSeason } from './advice.js';
 import { draft, pickOdds, random } from './forecast.js';
-import { LEVELS, TOP } from './rules.js';
+import { LEVELS, TOP, hasMatches } from './rules.js';
 import { worth } from './model.js';
 import { html, pc, nth, sign, clock, date, comb, ranks, range, history, honesty, tips, logo, ICON } from './ui.js';
 import { get, set, recall, remember, answer } from './store.js';
@@ -120,14 +120,14 @@ function now() {
 }
 
 function result(me) {
-  const { E } = S, r = me.row, f = me.fc, over = E.qualsDone && (E.e.type === 'LeagueMeet' || E.list.filter(m => m.po).every(m => m.played) && E.playoffs.known), L = E.list.filter(m => m.played && has(m, S.team) && !m.po);
+  const { E } = S, r = me.row, f = me.fc, over = E.qualsDone && (!E.withPlayoffs || E.list.filter(m => m.po).every(m => m.played) && E.playoffs.known), L = E.list.filter(m => m.played && has(m, S.team) && !m.po);
   const won = L.filter(m => m.red.tot !== m.blue.tot && m.red.ts.includes(S.team) === m.red.tot > m.blue.tot).length, tie = L.filter(m => m.red.tot === m.blue.tot).length;
   return card(over ? 'Your result' : 'After the quals', html`<div class="tiles"><div><small>Rank</small><b>${nth(r.rank)}</b></div><div><small>Ranking score</small><b>${r.rp.toFixed(2)}</b></div><div><small>Won, lost${tie ? ', tied' : ''}</small><b>${won}–${L.length - won - tie}${tie ? '–' + tie : ''}</b></div><div><small>Points a match</small><b>${Math.round(r.np)}</b></div></div>
-    ${!over && E.e.type !== 'LeagueMeet' && html`<p>${E.playoffs.known ? `Chance to win the event: ${pc(f.win)}.` : 'Next is the alliance selection. Open Picks.'}</p>`}`);
+    ${!over && html`<p>${E.playoffs.known ? `Chance to win the event: ${pc(f.win)}.` : 'Next is the alliance selection. Open Picks.'}</p>`}`);
 }
 
 function outlook(me) {
-  const { E } = S, f = me.fc, po = E.e.type !== 'LeagueMeet';
+  const { E } = S, f = me.fc, po = E.withPlayoffs;
   return card('Where you will finish', html`<p class="big"><b>${f.low === f.high ? nth(f.low) : `${nth(f.low)} to ${nth(f.high)}`}</b> of ${E.teams.size}${E.played ? html`, now ${nth(me.row.rank)}` : ''}</p>${ranks(f)}
     ${po && html`<div class="tiles"><div><small>Lead an alliance</small><b>${pc(f.lead)}</b></div><div><small>Get picked</small><b>${pc(f.picked)}</b></div><div><small>Win the event</small><b>${pc(f.win)}</b></div><div><small>Adv. points</small><b>${Math.round(f.points)}</b></div></div>`}`, '80% chance');
 }
@@ -158,13 +158,13 @@ function replay() {                                         // step back in time
 const few = () => card('Not enough teams yet', html`<p>FTCScout lists ${S.E.teams.size} of the teams. Come back when the team list is complete.</p>`);
 
 function rank() {
-  if (!S.E.field) return few(); const { E } = S, N = E.teams.size, L = [...E.teams.values()].sort(E.played ? (a, b) => a.row.rank - b.row.rank : (a, b) => a.fc.mid - b.fc.mid || b.fc.rp - a.fc.rp), po = E.e.type !== 'LeagueMeet';
+  if (!S.E.field) return few(); const { E } = S, N = E.teams.size, L = [...E.teams.values()].sort(E.played ? (a, b) => a.row.rank - b.row.rank : (a, b) => a.fc.mid - b.fc.mid || b.fc.rp - a.fc.rp), po = E.withPlayoffs;
   return html`${E.carry && html`<p class="lead">Your best 10 League Meet matches count here, as the rules say. FTCScout leaves them out of its table.</p>`}<section class="card"><table class="list"><thead><tr><th>${E.played ? 'Now' : ''}<th>Team<th>Score<th>Likely finish${po && html`<th>Lead`}</thead><tbody>${L.map((x, i) => html`<tr class="${x.t === S.team ? 'mine' : ''}"><td class="n">${E.played ? x.row.rank : i + 1}<td>${team(x.t)}<td>${(E.played ? x.row.rp : x.fc.rp).toFixed(2)}<td>${range(x.fc, N)}<small>${x.fc.low === x.fc.high ? x.fc.low : `${x.fc.low}–${x.fc.high}`}</small>${po && html`<td>${pc(x.fc.lead)}`}</tr>`)}</tbody></table></section>`;
 }
 
 function picks() {
-  const { E } = S; if (E.e.type === 'LeagueMeet') return card('No alliance selection', html`<p>A League Meet has no playoffs. Your matches here count for the League Tournament.</p>`);
-  if (!E.field) return few();
+  const { E } = S; if (!E.field) return few();
+  if (!E.withPlayoffs) return card('No alliance selection', html`<p>${E.e.type === 'LeagueMeet' ? 'A League Meet has no playoffs. Your matches here count for the League Tournament.' : 'Most scrimmages have no playoffs.'}</p>`);
   if (E.playoffs.known) return alliances();
   const f = E.field, me = T(S.team), my = f.ix.get(S.team), order = [...E.teams.values()].sort(E.qualsDone ? (a, b) => a.row.rank - b.row.rank : (a, b) => a.fc.mid - b.fc.mid || b.fc.rp - a.fc.rp).map(x => f.ix.get(x.t)), done = (S.taken[E.ev] || []).map(p => p.map(t => f.ix.get(t))), gone = new Set(done.flat()), out = [];
   const lead = order.find(i => !gone.has(i)), k = done.length;
@@ -245,13 +245,13 @@ let timer; function note(t) { const n = $('#note'); n.textContent = t; n.hidden 
 // FTCScout guesses a lot and ignores the limit: real hits first, our own country on top, at most 8
 const plain = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function sift({ teams, events }, q) {
-  const hit = L => L.filter(x => plain(x.name).includes(plain(q))), near = !hit(teams).length && !hit(events).length, home = S.me?.location?.country, top = L => [...(near ? L.slice(0, 5) : hit(L))].sort((a, b) => (b.location?.country === home) - (a.location?.country === home)).slice(0, 8);
+  const hit = L => L.filter(x => plain(x.name).includes(plain(q))), near = !hit(teams).length && !hit(events).length, home = S.me?.location?.country, top = L => [...(near ? L.slice(0, 5) : hit(L))].filter(x => !x.type || hasMatches(x.type)).sort((a, b) => (b.location?.country === home) - (a.location?.country === home)).slice(0, 8);
   return { q, near, teams: top(teams), events: top(events) };
 }
 
 function menu(found) {
   if (!S.season) return;
-  const E = (S.me?.events || []).map(x => x.event).sort((a, b) => a.start < b.start ? -1 : 1), item = e => html`<li><button data-do="event" data-v="${e.code}" class="${S.E?.ev === e.code ? 'on' : ''}"><b>${e.name}</b><small>${date(day(e.start))} · ${LEVELS[e.type] || 'Event'}${e.location?.city ? ` · ${e.location.city}` : ''}</small></button></li>`;
+  const E = playable(S.me?.events || []), item = e => html`<li><button data-do="event" data-v="${e.code}" class="${S.E?.ev === e.code ? 'on' : ''}"><b>${e.name}</b><small>${date(day(e.start))} · ${LEVELS[e.type] || 'Event'}${e.location?.city ? ` · ${e.location.city}` : ''}</small></button></li>`;
   $('#menu').innerHTML = html`<header><h2>Teams and events</h2><button data-do="close" aria-label="Close" autofocus>✕</button></header><form data-do="find"><input name="q" placeholder="Team or event, name or number" aria-label="Find a team or an event" value="${found?.q || ''}"><button class="go">Find</button></form>
     ${found ? html`${found.near && (found.teams.length + found.events.length) ? html`<p class="fine">No exact hit for “${found.q}”. Close ones:</p>` : ''}<ul class="plain pick">${found.events.map(item)}${found.teams.map(t => html`<li><button data-do="open" data-v="${t.number}"><b>${t.number} ${t.name}</b><small>${t.location.city}, ${t.location.country}</small></button></li>`)}${!found.events.length && !found.teams.length ? html`<li>Nothing found.</li>` : ''}</ul>` : html`${E.length ? html`<h3>Events of ${S.team} ${S.me.name}</h3><ul class="plain pick">${E.map(item)}</ul>` : ''}
     <ul class="plain pick"><li><button data-do="share">Share my notes<small>${Object.keys(S.notes).length} teams</small></button></li><li><button data-do="learn">Update all ratings<small>now from ${date(S.season.d.upto)}</small></button></li><li><button data-do="about">How good is it?</button></li><li><button data-do="change">Change my team<small>${S.team || ''}</small></button></li></ul>`}`;

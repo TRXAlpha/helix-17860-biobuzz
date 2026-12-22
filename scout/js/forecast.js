@@ -1,9 +1,8 @@
 // Plays the rest of an event many times: the quals that are left, the ranking, the alliance selection and the playoffs.
 import { pair, pts, PTS, PAR } from './model.js';
-import { allianceCount, better, playBracket, qualPoints, pickPoints, PLAYOFF, TOP } from './rules.js';
+import { allianceCount, better, hasPlayoffs, quals as perTeam, playBracket, qualPoints, pickPoints, PLAYOFF, TOP } from './rules.js';
 
 const PICK = { rating: 1.51, rank: 3.85 };                // how captains choose, learned from 1,046 real picks of this season
-export const QUALS = { LeagueMeet: 5, LeagueTournament: 5, Qualifier: 5, Championship: 6, NonAdvancement: 5 };   // matches a team, before the schedule is out
 
 export function random(seed) {                            // same seed, same numbers: the screen does not flicker
   let a = seed >>> 0;
@@ -60,7 +59,7 @@ export function playoffs(field, mu, al, rnd, known) {      // al: alliances in o
 
 // e: { field, type, matches, carry, alliances, known }. Gives for each team: rank spread, chance to lead, to be picked, to win.
 export function forecast(e, runs = 1000, seed = 1) {
-  const { field, matches } = e, T = field.teams, N = T.length, rnd = random(seed), n = allianceCount(N), lt = !!e.carry, playoffsHere = e.type !== 'LeagueMeet' && N >= 4;
+  const { field, matches } = e, T = field.teams, N = T.length, rnd = random(seed), n = allianceCount(N), lt = !!e.carry, playoffsHere = (hasPlayoffs(e.type) || e.alliances || e.known) && N >= 4;
   const zero = () => ({ rp: 0, np: 0, tips: 0, auto: 0 }), base = T.map(t => { const s = zero(); let c = lt ? TOP : 0; for (const x of e.carry?.get(t) || []) add(s, x); return { s, c }; });
   const quals = matches.filter(m => !m.po), left = quals.filter(m => !m.played);
   for (const r of e.lines) { const i = field.ix.get(r.t); if (i !== undefined) { add(base[i].s, r); base[i].c++; } }
@@ -77,7 +76,7 @@ export function forecast(e, runs = 1000, seed = 1) {
       add(s[i], { rp: x.rp + (x.np > o.np ? 3 : 0), np: x.np, tips: x.tips, auto: 0 });
     }
     if (quals.length) for (const m of left) { const [r, b] = [m.red, m.blue].map(x => [...x.ts.map(t => field.ix.get(t)), ...x.sur]); if (![r[0], r[1], b[0], b[1]].includes(undefined)) play(r, b); }
-    else for (let round = 0, bag = []; round < Math.ceil(N * QUALS[e.type] / 4); round++) {   // no schedule yet: invent one
+    else for (let round = 0, bag = []; round < Math.ceil(N * perTeam(e.type) / 4); round++) {   // no schedule yet: invent one
       if (bag.length < 4) { const x = T.map((_, i) => i).filter(i => !bag.includes(i)); for (let i = x.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [x[i], x[j]] = [x[j], x[i]]; } bag = bag.concat(x); }
       const g = bag.splice(0, 4); if (g.length === 4) play([g[0], g[1], 0, 0], [g[2], g[3], 0, 0]);
     }

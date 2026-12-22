@@ -1,6 +1,9 @@
 // The BIOBUZZ rules that the app needs. Source: Competition Manual TU14, sections 4, 13 and 14.
 
-export const LEVELS = { LeagueMeet: 'League Meet', LeagueTournament: 'League Tournament', Qualifier: 'Qualifier', Championship: 'Championship', NonAdvancement: 'Scrimmage' };
+export const LEVELS = { LeagueMeet: 'League Meet', LeagueTournament: 'League Tournament', Qualifier: 'Qualifier', SuperQualifier: 'Super Qualifier', Championship: 'Championship', FIRSTChampionship: 'World Championship', Premier: 'Premier Event', NonAdvancement: 'Scrimmage', Scrimmage: 'Scrimmage', OffSeason: 'Off-season Event' };
+export const quals = type => ({ FIRSTChampionship: 10, Premier: 9, Championship: 6 })[type] || 5;              // matches a team, measured on 1,900 events
+export const hasPlayoffs = type => !['LeagueMeet', 'NonAdvancement', 'Scrimmage'].includes(type);             // only 1 in 6 scrimmages has them
+export const hasMatches = type => !['Kickoff', 'Workshop', 'DemoExhibition', 'VolunteerSignup', 'PracticeDay', 'InnovationChallenge'].includes(type);
 
 // what one match gives to robot i of this side
 export function line(side, other, i) {

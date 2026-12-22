@@ -1,6 +1,6 @@
 // Everything the app knows about one event: ratings, predictions, ranking and forecast.
 import { day, matches, convert } from './ftcscout.js';
-import { table, line, top10, allianceCount, BRACKET, TOP } from './rules.js';
+import { table, line, top10, allianceCount, hasPlayoffs, hasMatches, BRACKET, TOP } from './rules.js';
 import { Field, forecast } from './forecast.js';
 import { worth } from './model.js';
 
@@ -38,7 +38,7 @@ export function readEvent(season, e, past, { at = null, done = [], runs = 1000, 
   rank.forEach(r => Object.assign(by.get(r.t), { row: r })); fc?.forEach(f => Object.assign(by.get(f.t), { fc: f }));
   [...by.values()].sort((a, b) => b.worth - a.worth).forEach((x, i) => { x.place = i + 1; });
   const ok = list.filter(m => m.played && m.red.tot !== m.blue.tot);
-  return { e, ev, region, start, end: day(e.end), list, total, teams: by, rank, carry, lines, fill, without, model, field, quals, qualsDone, playoffs: po, n, now,
+  return { e, ev, region, start, end: day(e.end), list, total, teams: by, rank, carry, lines, fill, without, model, field, quals, qualsDone, playoffs: po, withPlayoffs: !!field && (hasPlayoffs(e.type) || po.known), n, now,
     hits: { n: ok.length, right: ok.filter(m => m.say.p > .5 === m.red.tot > m.blue.tot).length }, late: delay(list), played: list.filter(m => m.played).length };
 }
 
@@ -60,8 +60,10 @@ function playoffState(list, n, field) {
   return { al, known: al.some(Boolean), full, games, winner: (i, g) => { const m = (games[i] || []).filter(m => m.played && m.red.tot !== m.blue.tot)[g]; return m && m.red.tot > m.blue.tot; } };
 }
 
+export const playable = events => events.map(x => x.event).filter(e => hasMatches(e.type)).sort((a, b) => a.start < b.start ? -1 : 1);      // no kickoffs, no workshops
+
 // the event to show: running now, else the next one, else the last one
 export function pickEvent(events, today) {
-  const E = events.map(x => x.event).sort((a, b) => a.start < b.start ? -1 : 1);
-  return E.find(e => e.start <= today && today <= e.end) || E.find(e => e.start > today) || E.at(-1) || null;
+  const E = playable(events), now = E.filter(e => e.start <= today && today <= e.end);
+  return now.find(e => e.hasMatches) || now[0] || E.find(e => e.start > today) || E.filter(e => e.hasMatches).at(-1) || E.at(-1) || null;
 }
