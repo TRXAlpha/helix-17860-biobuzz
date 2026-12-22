@@ -29,9 +29,18 @@ Rivals can open this app too. The advantage is what your people see:
 - **Who did the work.** No time for sheets? One tap for each alliance on the match page.
 - **What we saw.** Tap how many HIVE TIPS a robot makes at practice, or 0 when it is broken.
 
-All three go into the same rating model and change every forecast on that phone. Simulated on 279 events: 77 % right becomes 79 % in the later quals, and the points lost with a wrong partner fall by half. This is a simulation, not yet a measured result. Random sheets make the app worse.
+All three go into the same rating model and change every forecast of your team. Simulated on 279 events: 77 % right becomes 79 % in the later quals, and the points lost with a wrong partner fall by half. This is a simulation, not yet a measured result. Random sheets make the app worse.
 
-The data stays on the phone. *Scout > Send my sheets* makes a link for teammates. The data sits behind the `#`, so no server gets it. Anybody with the link can read it.
+### Team room
+
+*Scout > Start a team room*, then *Invite a teammate*. Every phone in the room gets the same sheets, notes, taps, picks and seats, after about 10 seconds. Without internet, everything waits on the phone and goes out later.
+
+- There is no account. The secret is only in the invite link, behind the `#`, so no server gets it.
+- The phone seals everything (AES-GCM) before it leaves. The database sees only random text.
+- Everybody with the link can read and change everything. If a wrong person has it: leave, start a new room, invite again.
+- If two phones count the same robot in the same match, the last tap wins and the app warns.
+
+No team room? *Menu > Send what we saw to a teammate* makes a link with the data inside.
 
 ## How good is it?
 
@@ -55,10 +64,11 @@ It still gets about 23 of 100 matches wrong. It cannot see a broken robot or a n
 3. `js/rules.js` has the BIOBUZZ rules: ranking, bracket, advancement points.
 4. `js/forecast.js` plays the rest of the event 1,000 times. Captains pick as in 1,046 real picks of this season.
 5. `js/event.js` puts this together for one event. `js/advice.js` turns it into things to do.
-6. `js/sheet.js` is the match sheet of the scouts.
+6. `js/sheet.js` is the match sheet of the scouts. `js/room.js` shares it with the team.
 7. `js/app.js`, `js/ui.js` and `js/store.js` are the screens, the charts and the memory of the phone. `sw.js` makes it work offline.
 
 `data/season.json` holds the rating of every team after every event. `api/season.js` keeps it fresh on the server.
+The team room uses a free Supabase project (`waggle-ftc`): two tables and one function, see `tools/room.sql`. A free project falls asleep after a week without use, so `api/awake.js` calls it once a day. If it sleeps anyway: Supabase dashboard > project > *Resume*.
 There is no build step and no library. Vercel hosts the folder: a merge to `master` that changes `scout/` updates the app.
 
 ## Commands
