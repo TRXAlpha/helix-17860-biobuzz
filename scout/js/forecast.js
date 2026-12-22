@@ -95,13 +95,14 @@ export function forecast(e, runs = 1000, seed = 1) {
 
 // What each possible partner is worth when `lead` picks: free = chance that nobody takes it before, win = chance to win the event with it.
 export function pickOdds({ field, order, done = [], lead, options, runs = 400, seed = 1 }) {
-  const n = allianceCount(order.length);
-  return options.map(t => {                               // every option meets the same luck, so the comparison is fair
-    const rnd = random(seed); let free = 0, win = 0, final = 0;
+  const n = allianceCount(order.length), K = 3;
+  return options.map(t => {
+    let free = 0, win = 0, final = 0;
     for (let k = 0; k < runs; k++) {
+      const rnd = random(seed * 1000003 + k * 7919);        // every option meets the same luck in run k, so the comparison is fair
       const al = draft(field, order, n, rnd, done, [lead, t]), us = al.findIndex(a => a[0] === lead && a[1] === t) + 1; if (!us) continue;
-      const place = playoffs(field, field.draw(rnd), al, rnd); free++; win += place[0] === us; final += place[0] === us || place[1] === us;
+      const mu = field.draw(rnd); free++; for (let q = 0; q < K; q++) { const place = playoffs(field, mu, al, rnd); win += place[0] === us; final += place[0] === us || place[1] === us; }
     }
-    return { i: t, free: free / runs, win: free ? win / free : 0, final: free ? final / free : 0 };
-  }).sort((a, b) => b.win - a.win || b.final - a.final || field.worth[b.i] - field.worth[a.i]);
+    return { i: t, free: free / runs, win: free ? win / free / K : 0, final: free ? final / free / K : 0 };
+  });
 }

@@ -17,18 +17,20 @@ const TAGS = ['Broke down', 'Fast', 'Good driver', 'Strong auto', 'Gets fouls', 
 
 // ---------------------------------------------------------------- data
 
-async function refresh(quick, force) {                             // quick: show what the phone has, then ask the internet
-  if (!S.team && !S.code) return draw();
+async function refresh(quick, force) {                      // quick: show what the phone has, force: ask the internet now
+  if (!S.team && !S.code) return draw(); const goal = S.team + '/' + S.code; if (force) S.forced = goal; else if (S.forced === goal) return;    // a tap by the user wins
+  const run = S.run = (S.run || 0) + 1, late = () => run !== S.run;      // only the newest call may draw
   clearTimeout(S.wait); S.wait = setTimeout(() => { if (!S.E && !S.error) { S.slow = true; draw(); } }, 5000);
-  const age = quick ? Infinity : force ? 3 : live() ? 55 : 300;
+  const age = quick ? Infinity : force ? 0 : live() ? 55 : 300;
   try {
-    if (S.team) { const a = await answer('team' + S.team, Q.team(S.team), quick ? Infinity : 600); if (!a.data.t) return fail(`Team ${S.team} does not exist.`); S.me = a.data.t; }
+    if (S.team) { const a = await answer('team' + S.team, Q.team(S.team), quick ? Infinity : 600); if (late()) return; if (!a.data.t) return fail(`Team ${S.team} does not exist.`); S.me = a.data.t; }
     const e = S.code ? null : pickEvent(S.me.events, isoDay()), code = S.code || e?.code; if (!code) return fail(`Team ${S.team} has no event this season yet.`, 1);
-    const [a, b] = await Promise.all([answer('event' + code, Q.event(code), age), answer('past' + code, Q.past(code), quick ? Infinity : 3600)]);
+    const [a, b] = await Promise.all([answer('event' + code, Q.event(code), age), answer('past' + code, Q.past(code), quick ? Infinity : 3600)]); if (late()) return;
     if (!a.data.e) return fail(`There is no event ${code}.`);
     S.data = [a, b]; S.asOf = a.at; S.status = a.off ? 'off' : 'ok'; compute();
-    const E = S.E; r = E?.e.regionCode; if (r && !E.quals.length && S.meets?.r !== r) answer('meets' + r, Q.meets(r), 86400).then(m => { S.meets = { r, list: m.data.l }; draw(); }).catch(() => {});
-  } catch (err) { if (!S.E) fail('No answer from FTCScout, and nothing is saved for this event yet. Check the internet.', 1); else { S.status = 'off'; draw(); } console.warn(err); }
+    const E = S.E, r = E?.e.regionCode; if (r && !E.quals.length && S.meets?.r !== r) answer('meets' + r, Q.meets(r), 86400).then(m => { S.meets = { r, list: m.data.l }; draw(); }).catch(() => {});
+    return true;
+  } catch (err) { if (late()) return; if (!S.E) fail('No answer from FTCScout, and nothing is saved for this event yet. Check the internet.', 1); else { S.status = 'off'; draw(); } console.warn(err); } finally { if (force) S.forced = null; }
 }
 const live = () => S.E && S.at === null && today() > S.E.start - .5 && today() < S.E.end + .8;
 const fail = (text, soft) => { S.error = { text, soft }; S.E = null; S.status = 'off'; draw(); };
@@ -132,7 +134,7 @@ function outlook(me) {
 
 function before() {                                         // the schedule is not out yet
   const { E } = S, me = T(S.team), days = Math.ceil(E.start - today()), out = [];
-  if (me && E.carry) { const have = E.carry.get(S.team).length, need = TOP - have, w = need && E.fill.length ? E.without(S.team) : null, meets = (S.meets?.list || []).filter(m => m.leagueCode === E.e.leagueCode && m.start >= isoDay() && day(m.start) < E.start).sort((a, b) => a.start < b.start ? -1 : 1), missing = Math.min(need, 9);
+  if (me && E.carry) { const have = E.carry.get(S.team).length, need = TOP - have, w = need && E.fill.length ? E.alone ??= E.without(S.team) : null, meets = (S.meets?.list || []).filter(m => m.leagueCode === E.e.leagueCode && m.start >= isoDay() && day(m.start) < E.start).sort((a, b) => a.start < b.start ? -1 : 1), missing = Math.min(need, 9);
     if (need) out.push(card(`You have ${have} of ${TOP} league matches`, html`<p class="big"><b>${need} to go.</b> Each missing match counts as zero in the ranking.</p>
       ${w && html`<table class="versus"><thead><tr><th><th>Likely rank<th>Lead an alliance</thead><tbody><tr><th>You play ${missing} more<td><b>${me.fc.low}–${me.fc.high}</b><td><b>${pc(me.fc.lead)}</b><tr><th>You play none<td><b>${w.low}–${w.high}</b><td><b>${pc(w.lead)}</b></tbody></table>`}
       ${meets.length ? html`<h3>League Meets before the tournament</h3><ul class="plain">${meets.map(m => html`<li><b>${date(day(m.start), 1)}</b> ${m.name}<small>${m.location.city}</small></li>`)}</ul><p class="fine">Ask the host for a place. The best ${TOP} matches count, so more meets never hurt.</p>` : ''}`)); }
@@ -166,8 +168,8 @@ function picks() {
   const lead = order.find(i => !gone.has(i)), k = done.length;
   if (E.qualsDone) out.push(card(k < E.n ? `Alliance ${k + 1} picks now` : 'Selection is done', html`<ol class="alliances">${done.map((a, q) => html`<li><b>${q + 1}</b>${a.map(i => team(f.teams[i]))}</li>`)}${k < E.n ? html`<li class="open"><b>${k + 1}</b>${team(f.teams[lead])}<span>picks…</span></li>` : ''}</ol><p class="fine">Tap Taken when a team is picked. Everything below follows.</p>${k > 0 && html`<button data-do="undo">Undo last pick</button>`}`));
   if (me && !gone.has(my)) {
-    S.odds ??= odds(f, order, done, my, E); const o = S.odds, goal = o.list[0]?.win < .03 ? 'final' : 'win', row = x => { const t = T(f.teams[x.i]); return html`<tr><td>${team(t.t, [flags(t.t), plays(t.t)])}<td><b>${pc(x[goal])}</b><td class="${x.free < .5 ? 'low' : ''}">${pc(x.free)}<td>${Math.round(t.worth)}${E.qualsDone && k < E.n && html`<td><button data-do="take" data-t="${t.t}">Taken</button>`}</tr>`; };
-    if (o.lead > .5) out.push(card('Best partners for you', html`<table class="list"><thead><tr><th>Team<th>${goal === 'win' ? 'Win event' : 'Reach final'}<th>Still free<th>Points${E.qualsDone && k < E.n && html`<th>`}</thead><tbody>${[...o.list].sort((a, b) => b[goal] - a[goal]).map(row)}</tbody></table><p class="fine">${goal === 'win' ? 'Win event: your chance to win the event' : 'Reach final: your chance to play in the final'} with this partner. Still free: the chance that nobody takes it before your turn.</p>`, E.qualsDone ? '' : 'if the quals end as expected'));
+    S.odds ??= odds(f, order, done, my, E); const o = S.odds, goal = Math.max(...o.list.map(x => x.win)) < .03 ? 'final' : 'win', step = x => Math.round(100 * x[goal]), row = x => { const t = T(f.teams[x.i]); return html`<tr><td>${team(t.t, [flags(t.t), plays(t.t)])}<td><b>${pc(x[goal])}</b><td class="${x.free < .5 ? 'low' : ''}">${pc(x.free)}<td>${Math.round(t.worth)}${E.qualsDone && k < E.n && html`<td><button data-do="take" data-t="${t.t}">Taken</button>`}</tr>`; };
+    if (o.lead > .5) out.push(card('Best partners for you', html`<table class="list"><thead><tr><th>Team<th>${goal === 'win' ? 'Win event' : 'Reach final'}<th>Still free<th>Points${E.qualsDone && k < E.n && html`<th>`}</thead><tbody>${[...o.list].sort((a, b) => step(b) - step(a) || f.worth[b.i] - f.worth[a.i]).map(row)}</tbody></table><p class="fine">${goal === 'win' ? 'Win event: your chance to win the event' : 'Reach final: your chance to play in the final'} with this partner. Still free: the chance that nobody takes it before your turn.</p>`, E.qualsDone ? '' : 'if the quals end as expected'));
     else out.push(card('Who can pick you', html`<ul class="plain">${o.by.length ? o.by.map(([i, p]) => html`<li>${team(f.teams[i], flags(f.teams[i]))}<b class="r">${pc(p)}</b></li>`) : html`<li>Nobody, most likely. Show a strong match before the selection.</li>`}</ul><p class="fine">Talk to these teams first. ${E.qualsDone ? '' : `You have a ${pc(me.fc.lead)} chance to lead an alliance yourself.`}</p>`, `${pc(o.any)} to be picked`));
   }
   if (E.qualsDone && k < E.n) { const free = order.filter(i => !gone.has(i) && i !== lead); out.push(card('Still free', html`<table class="list"><thead><tr><th>Rank<th>Team<th>Points<th></thead><tbody>${free.map(i => { const t = T(f.teams[i]); return html`<tr class="${t.t === S.team ? 'mine' : ''}"><td class="n">${t.row.rank}<td>${team(t.t, flags(t.t))}<td>${Math.round(t.worth)}<td><button data-do="take" data-t="${t.t}">Taken</button></tr>`; })}</tbody></table>`)); }
@@ -199,7 +201,7 @@ const grow = x => { const h = S.season.history(x.t)[0]; return h && x.n ? x.wort
 
 function teamPage(t) {
   const x = S.E && T(t), key = 'page' + t; if (!S[key]) { S[key] = {}; answer('team' + t, Q.team(t), 600).then(a => { S[key] = a.data.t || { none: 1 }; draw(); }).catch(() => { S[key] = { none: 1 }; draw(); }); }
-  const d = S[key], h = S.season.history(t).map(p => ({ ...p, y: worth(p), sd: Math.sqrt(p.v) })), w = world(t), cur = x || (h.length ? { worth: h.at(-1).y, hive: h.at(-1).mu, odds: h.at(-1).own, sd: h.at(-1).sd } : null), ev = new Map((d.events || []).map(e => [e.event.code, e.event.name]));
+  const d = S[key], h = S.season.history(t).map(p => ({ ...p, y: worth(p), sd: Math.sqrt(p.v) })), w = world(t), end = h.at(-1), cur = x && (!end || S.at !== null || end.day <= S.E.now) ? x : end && { worth: end.y, hive: end.mu, odds: end.own, sd: end.sd }, ev = new Map((d.events || []).map(e => [e.event.code, e.event.name]));
   if (x && E_new(x, h)) h.push({ day: S.E.now, y: x.worth, sd: x.sd, code: S.E.ev });
   const n = S.notes[t] || { tags: [], text: '' }, past = (d.matches || []).map(m => m.match).filter(m => m.scores && m.teams.length === 4).sort((a, b) => a.event.start < b.event.start ? 1 : a.event.start > b.event.start ? -1 : b.id - a.id);
   return html`<button class="backlink" data-do="back">${ICON.back} Back</button><h1>${t} ${x?.name || d.name || ''}</h1><p class="lead">${[d.location?.city, d.location?.country].filter(Boolean).join(', ')}${d.rookieYear ? `. First season ${d.rookieYear}.` : ''}${d.none && !x ? 'No data for this team.' : ''}</p>
@@ -247,7 +249,7 @@ function menu(found) {
 }
 
 const DO = {
-  menu: () => menu(), close: () => $('#menu').close(), refresh: async () => { S.at = null; S.error = null; S.key = null; await refresh(false, true); note(S.status === 'ok' ? 'Up to date.' : 'No answer from FTCScout. This is the saved copy.'); }, back: () => history_back(), about: () => { $('#menu').close(); location.hash = '#/about'; }, learn: () => { $('#menu').close(); note('Looking for new events…'); learn(true); },
+  menu: () => menu(), close: () => $('#menu').close(), refresh: async () => { S.at = null; S.error = null; S.key = null; if (await refresh(false, true)) note(S.status === 'ok' ? 'Up to date.' : 'No answer from FTCScout. This is the saved copy.'); }, back: () => history_back(), about: () => { $('#menu').close(); location.hash = '#/about'; }, learn: () => { $('#menu').close(); note('Looking for new events…'); learn(true); },
   event: v => { $('#menu').close(); S.code = v; S.at = null; S.key = null; S.E = null; S.status = 'load'; location.hash = '#/now'; draw(); refresh(); }, open: v => { $('#menu').close(); location.hash = '#/team/' + v; },
   change: () => { $('#menu').close(); S.team = 0; S.code = null; S.E = null; S.me = null; S.at = null; S.key = null; set('team', 0); location.hash = ''; draw(); }, mine: v => { S.mine = !!v; draw(); }, sort: v => { S.sort = v; draw(); },
   take: (v, el) => { const E = S.E, f = E.field, L = S.taken[E.ev] ||= [], gone = new Set(L.flat()), lead = E.rank.map(r => r.t).find(t => !gone.has(t)); L.push([lead, +el.dataset.t]); set('taken', S.taken); compute(); }, undo: () => { S.taken[S.E.ev].pop(); set('taken', S.taken); compute(); },

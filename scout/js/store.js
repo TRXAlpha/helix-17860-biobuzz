@@ -10,6 +10,6 @@ export async function remember(k, data) { const x = { at: Date.now(), data }; tr
 
 // An answer that is younger than `age` seconds comes from the phone. No internet: the last answer, marked off.
 export async function answer(key, query, age) {
-  const old = await recall(key); if (old && Date.now() - old.at < age * 1e3) return old;
+  const old = await recall(key), since = old ? Date.now() - old.at : -1; if (since >= 0 && since < age * 1e3) return old;    // below 0: the clock of the phone was wrong
   try { return await remember(key, await ask(query, old ? 1 : 3, 15000)); } catch (e) { if (old) return { ...old, off: true }; throw e; }
 }
