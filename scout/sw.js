@@ -1,5 +1,5 @@
 // Keeps the app on the phone, so that it opens without internet. New files win when there is internet.
-const FILES = ['./', 'app.css', 'icon.svg', 'manifest.webmanifest', 'data/season.json', ...['app', 'ui', 'store', 'event', 'advice', 'forecast', 'rules', 'season', 'model', 'ftcscout', 'sheet'].map(f => `js/${f}.js`)];
+const FILES = ['./', 'app.css', 'icon.svg', 'manifest.webmanifest', 'data/season.json', ...['app', 'ui', 'store', 'event', 'advice', 'forecast', 'rules', 'season', 'model', 'ftcscout', 'sheet', 'room'].map(f => `js/${f}.js`)];
 self.addEventListener('install', e => e.waitUntil(caches.open('waggle-app').then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
