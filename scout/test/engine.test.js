@@ -67,6 +67,15 @@ test('advice: every change helps, a perfect robot has nothing to learn there', (
 test('the event to show: running, else next, else last', () => {
   const E = [['a', '2026-11-28', '2026-11-28'], ['b', '2027-02-20', '2027-02-21']].map(([code, start, end]) => ({ event: { code, start, end } })), at = d => pickEvent(E, d)?.code;
   assert.deepEqual(['2026-11-01', '2026-11-28', '2026-11-29', '2027-02-21', '2027-02-22'].map(at), ['a', 'a', 'b', 'b', 'b']); assert.equal(pickEvent([], '2027-01-01'), null);
+  const more = [{ event: { code: 'k', type: 'Kickoff', start: '2026-12-01', end: '2026-12-01' } }, ...E, { event: { code: 'w', type: 'Workshop', start: '2027-03-01', end: '2027-03-01' } }]; assert.equal(pickEvent(more, '2026-12-01').code, 'b'); assert.equal(pickEvent(more, '2027-02-28').code, 'b', 'no workshop, no kickoff');
+  const two = [{ event: { code: 'parent', start: '2027-04-28', end: '2027-05-01' } }, { event: { code: 'division', start: '2027-04-28', end: '2027-05-01', hasMatches: true } }]; assert.equal(pickEvent(two, '2027-04-29').code, 'division');
+});
+
+test('every event type gives a sane forecast before the schedule is out', () => {
+  for (const type of ['LeagueMeet', 'Qualifier', 'SuperQualifier', 'Championship', 'Premier', 'FIRSTChampionship', 'NonAdvancement', 'Pilot', 'SomethingNew']) {
+    const { event, past } = structuredClone(saved('ROBRLT')), e = event.e || event; e.type = type; const E = readEvent(season, e, past.e || past, { today, runs: 200 }), all = [...E.teams.values()].map(x => x.fc), wins = all.reduce((a, f) => a + f.win, 0);
+    assert.ok(all.every(f => f.rp > .5 && f.rp < 6 && f.low <= f.mid && f.mid <= f.high), type); near(wins, E.withPlayoffs ? 2 : 0, 1e-6, type); assert.equal(E.withPlayoffs, !['LeagueMeet', 'NonAdvancement'].includes(type)); const best = [...E.teams.values()].sort((a, b) => b.worth - a.worth); assert.ok(best[0].fc.mid < best.at(-1).fc.mid - 5, type);
+  }
 });
 
 test('screen: names cannot inject HTML', () => {
