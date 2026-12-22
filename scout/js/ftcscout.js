@@ -20,7 +20,7 @@ export const Q = {                                          // the questions tha
   past: c => `{ e: ${one(c)} { teams { teamNumber team { matches(season: ${SEASON}) { match { event { code type start end regionCode } ${MATCH} } } } } } }`,
   team: t => `{ t: teamByNumber(number: ${+t}) { number name rookieYear location { city country } events(season: ${SEASON}) { event { ${EVENT} hasMatches } } matches(season: ${SEASON}) { match { event { code name type start end regionCode } ${MATCH} } } } }`,
   meets: r => `{ l: eventsSearch(season: ${SEASON}, region: ${r}, type: LeagueMeet) { ${EVENT} } }`,
-  find: s => `{ teams: teamsSearch(searchText: ${JSON.stringify(s)}, limit: 6) { number name location { city country } } events: eventsSearch(season: ${SEASON}, searchText: ${JSON.stringify(s)}, limit: 6) { ${EVENT} } }`,
+  find: s => `{ teams: teamsSearch(searchText: ${JSON.stringify(s)}, limit: 40) { number name location { city country } } events: eventsSearch(season: ${SEASON}, searchText: ${JSON.stringify(s)}, limit: 40) { ${EVENT} } }`,
 };
 export const one = code => `eventByCode(season: ${SEASON}, code: ${JSON.stringify(code)})`;
 export const day = s => Date.parse(s.length > 10 ? s : s + 'T06:00:00Z') / DAY;

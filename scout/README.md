@@ -1,5 +1,7 @@
 # Waggle: automatic scouting for FTC
 
+**Open it: <https://waggle-ftc.vercel.app>**
+
 Type your team number. Waggle finds your event, predicts every match and tells you who to pick.
 Nobody has to type match data. It is free, it has no login and it also works without internet (with the last saved data).
 
@@ -43,7 +45,7 @@ It still gets about 23 of 100 matches wrong. It cannot see a broken robot or a n
 6. `js/app.js`, `js/ui.js` and `js/store.js` are the screens, the charts and the memory of the phone. `sw.js` makes it work offline.
 
 `data/season.json` holds the rating of every team after every event. `api/season.js` keeps it fresh on the server.
-There is no build step and no library.
+There is no build step and no library. Vercel hosts the folder: a merge to `master` that changes `scout/` updates the app.
 
 ## Commands
 
