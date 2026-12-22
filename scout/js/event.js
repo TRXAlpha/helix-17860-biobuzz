@@ -31,7 +31,7 @@ export function readEvent(season, e, past, { at = null, done = [], runs = 1000, 
   const quals = list.filter(m => !m.po), qualsDone = quals.length > 0 && quals.every(m => m.played);
   const po = playoffState(list, n, field), picks = po.known ? po.al : done;
   // a League Tournament that is still days away: most teams will play more League Meets before it
-  const fill = carry && !quals.length && start > today + 1 ? teams.filter(t => carry.get(t).length < TOP) : [];
+  const fill = field && carry && !quals.length && start > today + 1 ? teams.filter(t => carry.get(t).length < TOP) : [];
   const run = (fill, k) => forecast({ field, type: e.type, matches: list, carry, fill, lines: rankLines(list), alliances: po.full ? po.al : null, done: picks, known: po.winner }, k, 7 + list.length + (last?.id || 0));
   const fc = field && run(fill, fill.length ? runs * .4 : runs), without = t => run(fill.filter(x => x !== t), runs * .4).find(x => x.t === t);
   const by = new Map(teams.map(t => { const s = model.team(t, ev, now, region); return [t, { t, name: info.get(t)?.name || 'Team ' + t, city: info.get(t)?.city, worth: worth(s), hive: s.mu, sd: Math.sqrt(s.v), odds: model.odds(s), n: s.n, before: prior.get(t) }]; }));

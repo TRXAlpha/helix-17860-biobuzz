@@ -83,7 +83,7 @@ function duel(m) {                                          // red against blue,
 }
 
 function todo(m) {                                          // what our alliance should do in this match
-  const red = m.red.ts.includes(S.team), us = (red ? m.red : m.blue).ts.map(T), them = (red ? m.blue : m.red).ts.map(T), a = forMatch(us, them), k = m.po ? 'win' : 'gain', unit = m.po ? 'win' : 'RP', val = x => m.po ? sign(100 * x[k], 0) + '%' : sign(x[k], 2) + ' RP';
+  const red = m.red.ts.includes(S.team), us = (red ? m.red : m.blue).ts.map(T), them = (red ? m.blue : m.red).ts.map(T), a = forMatch(us, them), k = m.po ? 'win' : 'gain', val = x => m.po ? sign(100 * x[k], 0) + '%' : sign(x[k], 2) + ' RP';
   const min = m.po ? .015 : .04, weak = a.list.filter(x => !x.tip && x.from < .9 && x[k] > min).slice(0, 2), tip = a.list.find(x => x.tip), star = [...them].sort((x, y) => y.worth - x.worth)[0], out = [];
   if (!m.po && a.all.swarm - a.now.swarm > .04 && weak.reduce((x, y) => x + y.gain, 0) < .7 * (a.all.rp - a.now.rp)) out.push([`Both robots LEAVE and PARK. The SWARM point goes from ${pc(a.now.swarm)} to ${pc(a.all.swarm)}.`, sign(a.all.rp - a.now.rp, 2) + ' RP']);
   for (const x of weak) out.push([x.t === S.team ? `${x.what}. We do it in ${pc(x.from)} of matches.` : `Ask ${x.t} to ${x.what}. They do it in ${pc(x.from)} of matches.`, val(x)]);
@@ -105,7 +105,7 @@ function row(m) {                                           // one line in a mat
 
 function now() {
   const { E } = S, me = T(S.team), next = E.list.find(m => !m.played && has(m, S.team)), out = [];
-  if (!E.quals.length) return before();
+  if (!E.quals.length || !E.field) return before();
   if (!me) out.push(card('This event', html`<p>Team ${S.team || ''} is not at this event. You see the event as a visitor.</p>`));
   const show = next || (!me && E.list.find(m => !m.played));
   if (show) out.push(card(me ? 'Your next match' : 'Next match', html`<p class="fine">${wait(show)}${E.late > 4 ? ` The event runs ${E.late} minutes late.` : ''}</p>${duel(show)}${me && html`${!show.po && chances(show)}${todo(show)}`}${robots([...show.red.ts.map(t => [T(t), 'red']), ...show.blue.ts.map(t => [T(t), 'blue'])])}`, html`${label(show)}${start(show) ? ` · ${clock(start(show), E.e.timezone)}` : ''}`, 'hero'));
@@ -134,11 +134,11 @@ function outlook(me) {
 
 function before() {                                         // the schedule is not out yet
   const { E } = S, me = T(S.team), days = Math.ceil(E.start - today()), out = [];
-  if (me && E.carry) { const have = E.carry.get(S.team).length, need = TOP - have, w = need && E.fill.length ? E.alone ??= E.without(S.team) : null, meets = (S.meets?.list || []).filter(m => m.leagueCode === E.e.leagueCode && m.start >= isoDay() && day(m.start) < E.start).sort((a, b) => a.start < b.start ? -1 : 1), missing = Math.min(need, 9);
+  if (me && E.carry) { const have = E.carry.get(S.team).length, need = TOP - have, w = need && E.fill.length ? E.alone ??= E.without(S.team) : null, meets = (S.meets?.list || []).filter(m => m.leagueCode === E.e.leagueCode && m.start >= isoDay() && day(m.start) < E.start).sort((a, b) => a.start < b.start ? -1 : 1);
     if (need) out.push(card(`You have ${have} of ${TOP} league matches`, html`<p class="big"><b>${need} to go.</b> Each missing match counts as zero in the ranking.</p>
-      ${w && html`<table class="versus"><thead><tr><th><th>Likely rank<th>Lead an alliance</thead><tbody><tr><th>You play ${missing} more<td><b>${me.fc.low}–${me.fc.high}</b><td><b>${pc(me.fc.lead)}</b><tr><th>You play none<td><b>${w.low}–${w.high}</b><td><b>${pc(w.lead)}</b></tbody></table>`}
+      ${w && html`<table class="versus"><thead><tr><th><th>Likely rank<th>Lead an alliance</thead><tbody><tr><th>You play ${need} more<td><b>${me.fc.low}–${me.fc.high}</b><td><b>${pc(me.fc.lead)}</b><tr><th>You play none<td><b>${w.low}–${w.high}</b><td><b>${pc(w.lead)}</b></tbody></table>`}
       ${meets.length ? html`<h3>League Meets before the tournament</h3><ul class="plain">${meets.map(m => html`<li><b>${date(day(m.start), 1)}</b> ${m.name}<small>${m.location.city}</small></li>`)}</ul><p class="fine">Ask the host for a place. The best ${TOP} matches count, so more meets never hurt.</p>` : ''}`)); }
-  if (me) out.push(outlook(me), improve(me));
+  if (me && E.field) out.push(outlook(me), improve(me));
   const top = [...E.teams.values()].sort((a, b) => b.worth - a.worth).slice(0, 8);
   out.push(card('Strongest robots', robots(top.map(x => [x])), `${E.teams.size} teams`));
   return html`<p class="lead">${LEVELS[E.e.type] || 'Event'}${days > 0 ? ` in ${days} day${days > 1 ? 's' : ''}` : ''}. The schedule is not out yet.${E.fill.length ? ' The forecast expects that every team plays its 10 league matches.' : ''}</p>${out}`;
@@ -155,14 +155,16 @@ function replay() {                                         // step back in time
   const { E } = S; return card('Does it work here?', html`<p>The app called <b>${E.hits.right} of ${E.hits.n}</b> matches right, always before the match.</p><label class="slide">Replay <input type="range" min="0" max="${E.total}" value="${E.played}" data-do="at" aria-label="Matches played"><b>${E.played} of ${E.total}</b></label>`);
 }
 
+const few = () => card('Not enough teams yet', html`<p>FTCScout lists ${S.E.teams.size} of the teams. Come back when the team list is complete.</p>`);
+
 function rank() {
-  const { E } = S, N = E.teams.size, L = [...E.teams.values()].sort(E.played ? (a, b) => a.row.rank - b.row.rank : (a, b) => a.fc.mid - b.fc.mid || b.fc.rp - a.fc.rp), po = E.e.type !== 'LeagueMeet';
+  if (!S.E.field) return few(); const { E } = S, N = E.teams.size, L = [...E.teams.values()].sort(E.played ? (a, b) => a.row.rank - b.row.rank : (a, b) => a.fc.mid - b.fc.mid || b.fc.rp - a.fc.rp), po = E.e.type !== 'LeagueMeet';
   return html`${E.carry && html`<p class="lead">Your best 10 League Meet matches count here, as the rules say. FTCScout leaves them out of its table.</p>`}<section class="card"><table class="list"><thead><tr><th>${E.played ? 'Now' : ''}<th>Team<th>Score<th>Likely finish${po && html`<th>Lead`}</thead><tbody>${L.map((x, i) => html`<tr class="${x.t === S.team ? 'mine' : ''}"><td class="n">${E.played ? x.row.rank : i + 1}<td>${team(x.t)}<td>${(E.played ? x.row.rp : x.fc.rp).toFixed(2)}<td>${range(x.fc, N)}<small>${x.fc.low === x.fc.high ? x.fc.low : `${x.fc.low}–${x.fc.high}`}</small>${po && html`<td>${pc(x.fc.lead)}`}</tr>`)}</tbody></table></section>`;
 }
 
 function picks() {
   const { E } = S; if (E.e.type === 'LeagueMeet') return card('No alliance selection', html`<p>A League Meet has no playoffs. Your matches here count for the League Tournament.</p>`);
-  if (!E.field) return card('Not enough teams yet', html`<p>Come back when the team list is out.</p>`);
+  if (!E.field) return few();
   if (E.playoffs.known) return alliances();
   const f = E.field, me = T(S.team), my = f.ix.get(S.team), order = [...E.teams.values()].sort(E.qualsDone ? (a, b) => a.row.rank - b.row.rank : (a, b) => a.fc.mid - b.fc.mid || b.fc.rp - a.fc.rp).map(x => f.ix.get(x.t)), done = (S.taken[E.ev] || []).map(p => p.map(t => f.ix.get(t))), gone = new Set(done.flat()), out = [];
   const lead = order.find(i => !gone.has(i)), k = done.length;
@@ -235,12 +237,13 @@ function draw() {
   const body = a === 'about' ? about() : a === 'team' && +b ? teamPage(+b) : !S.team && !S.code ? hello() : S.E ? TABS[tab][1]() : S.error ? html`<div class="hello"><h1>Hm.</h1><p>${S.error.text}</p>${S.error.soft && html`<button data-do="refresh">Try again</button>`} <button data-do="menu">Choose a team or event</button></div>` : html`<div class="hello wait">${logo}<p>${S.slow ? 'FTCScout is slow right now. Still trying…' : 'Asking FTCScout…'}</p></div>`;
   const y = scrollY, same = S.drawn === location.hash; $('#view').innerHTML = html`${body}`; S.drawn = location.hash; scrollTo(0, same ? y : 0);
   $('#event').innerHTML = html`<span>${S.E ? S.E.e.name : 'Waggle'}</span>${ICON.down}`; pill();
-  $('nav').hidden = !S.E; $('nav').innerHTML = html`${Object.entries(TABS).map(([k, [n]]) => html`<a href="#/${k}" ${k === tab && a !== 'team' && a !== 'about' ? new (html``.constructor)('aria-current="page"') : ''}>${ICON[k]}<span>${n}</span></a>`)}`;
+  $('nav').hidden = !S.E; $('nav').innerHTML = html`${Object.entries(TABS).map(([k, [n]]) => html`<a href="#/${k}" ${k === tab && a !== 'team' && a !== 'about' ? html`aria-current="page"` : ''}>${ICON[k]}<span>${n}</span></a>`)}`;
 }
 function pill() { const m = Math.round((Date.now() - S.asOf) / 6e4); $('#pill').textContent = S.at !== null && S.E ? `Replay ${S.E.played}/${S.E.total}` : S.status === 'load' ? '…' : S.status === 'off' ? S.asOf ? `Offline · ${clock(S.asOf)}` : 'Offline' : live() ? m < 1 ? 'Live' : `${m} min ago` : m < 60 ? 'Up to date' : `From ${clock(S.asOf)}`; $('#pill').className = S.at !== null ? 'replay' : S.status === 'off' ? 'off' : live() ? 'live' : ''; }
 let timer; function note(t) { const n = $('#note'); n.textContent = t; n.hidden = false; clearTimeout(timer); timer = setTimeout(() => { n.hidden = true; }, 3500); }
 
 function menu(found) {
+  if (!S.season) return;
   const E = (S.me?.events || []).map(x => x.event).sort((a, b) => a.start < b.start ? -1 : 1), item = e => html`<li><button data-do="event" data-v="${e.code}" class="${S.E?.ev === e.code ? 'on' : ''}"><b>${e.name}</b><small>${date(day(e.start))} · ${LEVELS[e.type] || 'Event'}</small></button></li>`;
   $('#menu').innerHTML = html`<header><h2>Teams and events</h2><button data-do="close" aria-label="Close" autofocus>✕</button></header><form data-do="find"><input name="q" placeholder="Find a team or an event" aria-label="Find a team or an event" value="${found?.q || ''}"><button class="go">Find</button></form>
     ${found ? html`<ul class="plain pick">${found.events.map(item)}${found.teams.map(t => html`<li><button data-do="open" data-v="${t.number}"><b>${t.number} ${t.name}</b><small>${t.location.city}, ${t.location.country}</small></button></li>`)}${!found.events.length && !found.teams.length ? html`<li>Nothing found.</li>` : ''}</ul>` : html`${E.length ? html`<h3>Events of ${S.team} ${S.me.name}</h3><ul class="plain pick">${E.map(item)}</ul>` : ''}
@@ -250,12 +253,13 @@ function menu(found) {
 
 const DO = {
   menu: () => menu(), close: () => $('#menu').close(), refresh: async () => { S.at = null; S.error = null; S.key = null; if (await refresh(false, true)) note(S.status === 'ok' ? 'Up to date.' : 'No answer from FTCScout. This is the saved copy.'); }, back: () => history_back(), about: () => { $('#menu').close(); location.hash = '#/about'; }, learn: () => { $('#menu').close(); note('Looking for new events…'); learn(true); },
-  event: v => { $('#menu').close(); S.code = v; S.at = null; S.key = null; S.E = null; S.status = 'load'; location.hash = '#/now'; draw(); refresh(); }, open: v => { $('#menu').close(); location.hash = '#/team/' + v; },
-  change: () => { $('#menu').close(); S.team = 0; S.code = null; S.E = null; S.me = null; S.at = null; S.key = null; set('team', 0); location.hash = ''; draw(); }, mine: v => { S.mine = !!v; draw(); }, sort: v => { S.sort = v; draw(); },
+  event: v => { $('#menu').close(); S.code = v; S.at = null; S.key = null; S.E = null; S.status = 'load'; address(); draw(); refresh(); }, open: v => { $('#menu').close(); location.hash = '#/team/' + v; },
+  change: () => { $('#menu').close(); S.team = 0; S.code = null; S.E = null; S.me = null; S.at = null; S.key = null; set('team', 0); address(); draw(); }, mine: v => { S.mine = !!v; draw(); }, sort: v => { S.sort = v; draw(); },
   take: (v, el) => { const E = S.E, f = E.field, L = S.taken[E.ev] ||= [], gone = new Set(L.flat()), lead = E.rank.map(r => r.t).find(t => !gone.has(t)); L.push([lead, +el.dataset.t]); set('taken', S.taken); compute(); }, undo: () => { S.taken[S.E.ev].pop(); set('taken', S.taken); compute(); },
   tag: (v, el) => { const n = S.notes[el.dataset.t] ||= { tags: [], text: '' }; n.tags = n.tags.includes(v) ? n.tags.filter(x => x !== v) : [...n.tags, v]; keepNote(el.dataset.t); S.odds = null; draw(); },
   share: async () => { const link = `${location.origin}${location.pathname}#/notes/${btoa(unescape(encodeURIComponent(JSON.stringify(S.notes)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`; try { if (navigator.share) await navigator.share({ title: 'Waggle notes', url: link }); else { await navigator.clipboard.writeText(link); note('Link copied. Send it to your team.'); } } catch { /* closed */ } },
 };
+const address = () => window.history.replaceState(null, '', location.pathname + (S.code ? `?${S.team ? `team=${S.team}&` : ''}event=${S.code}` : '') + '#/now');      // reload and share keep the event
 const history_back = () => S.inside ? window.history.back() : location.hash = '#/now';
 const keepNote = t => { const n = S.notes[t]; n.at = Date.now(); if (!n.tags.length && !n.text.trim()) delete S.notes[t]; set('notes', S.notes); };
 
@@ -265,7 +269,7 @@ function readNotes(code) {                                  // a link from a tea
 }
 
 addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b && b.tagName !== 'FORM' && b.tagName !== 'INPUT') DO[b.dataset.do]?.(b.dataset.v, b); });
-addEventListener('submit', async e => { e.preventDefault(); const f = e.target, d = new FormData(f); if (f.dataset.do === 'try') { S.what = [0, 1, 2, 3].map(i => +d.get('t' + i)); document.activeElement.blur(); draw(); } else if (f.dataset.do === 'team') { S.team = +d.get('team') || 0; set('team', S.team); S.error = null; S.status = 'load'; document.activeElement.blur(); draw(); refresh(); } else { const q = String(d.get('q')).trim(); if (/^\d+$/.test(q)) return DO.open(q); if (q) try { const { data } = await answer('find' + q.toLowerCase(), Q.find(q), 3600); menu({ q, ...data }); } catch { note('No internet.'); } } });
+addEventListener('submit', async e => { e.preventDefault(); const f = e.target, d = new FormData(f); if (f.dataset.do === 'try') { S.what = [0, 1, 2, 3].map(i => +d.get('t' + i)); document.activeElement.blur(); draw(); } else if (f.dataset.do === 'team') { S.team = +d.get('team') || 0; set('team', S.team); S.error = null; S.status = 'load'; document.activeElement.blur(); address(); draw(); refresh(); } else { const q = String(d.get('q')).trim(); if (/^\d+$/.test(q)) return DO.open(q); if (q) try { const { data } = await answer('find' + q.toLowerCase(), Q.find(q), 3600); menu({ q, ...data }); } catch { note('No internet.'); } } });
 addEventListener('input', e => { const t = e.target.dataset.note; if (t) { (S.notes[t] ||= { tags: [], text: '' }).text = e.target.value; keepNote(t); } else if (e.target.dataset.do === 'at') e.target.nextElementSibling.textContent = `${e.target.value} of ${S.E.total}`; });
 addEventListener('change', e => { if (e.target.dataset.do !== 'at') return; const v = +e.target.value; S.at = v >= S.E.total ? null : v; compute(); $('[data-do=at]')?.focus({ preventScroll: true }); });
 addEventListener('hashchange', () => { S.inside = true; const [a, b] = route(); if (a === 'notes') readNotes(b); draw(); });

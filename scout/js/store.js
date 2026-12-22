@@ -5,8 +5,8 @@ export const get = (k, d) => { try { return JSON.parse(localStorage.getItem('wag
 export const set = (k, v) => { try { localStorage.setItem('waggle.' + k, JSON.stringify(v)); } catch { /* full or private window: go on without */ } };
 
 const box = () => caches.open('waggle-data');
-export async function recall(k) { try { const r = await (await box()).match('/saved/' + k); return r ? await r.json() : null; } catch { return null; } }
-export async function remember(k, data) { const x = { at: Date.now(), data }; try { await (await box()).put('/saved/' + k, new Response(JSON.stringify(x))); } catch { /* same */ } return x; }
+export async function recall(k) { try { const r = await (await box()).match('/saved/' + encodeURIComponent(k)); return r ? await r.json() : null; } catch { return null; } }
+export async function remember(k, data) { const x = { at: Date.now(), data }; try { await (await box()).put('/saved/' + encodeURIComponent(k), new Response(JSON.stringify(x))); } catch { /* same */ } return x; }
 
 // An answer that is younger than `age` seconds comes from the phone. No internet: the last answer, marked off.
 export async function answer(key, query, age) {

@@ -44,6 +44,10 @@ test('League Tournament before it starts: missing league matches cost ranks', ()
   const sum = k => [...E.teams.values()].reduce((a, x) => a + x.fc[k], 0); near(sum('lead'), E.n, 1e-6, 'leads'); near(sum('picked'), E.n, 1e-6, 'picks'); near(sum('win'), 2, 1e-6, 'winners');
 });
 
+test('an event with 0 to 3 teams on the list does not crash', () => {
+  for (const n of [0, 1, 2, 3]) { const { event, past } = structuredClone(saved('ROBRLT')), e = event.e || event, p = past.e || past; e.teams = e.teams.slice(0, n); p.teams = p.teams.slice(0, n); const E = readEvent(season, e, p, { today }); assert.equal(E.teams.size, n); assert.equal(E.field, null); assert.deepEqual(E.fill, []); }
+});
+
 test('League Tournament with playoffs: captains follow our ranking, not the table without league matches', () => {
   const E = open('USGAATLLT'), rank = t => E.teams.get(t).row.rank, free = new Set([...E.teams.keys()]); assert.equal(E.playoffs.known, true);
   for (const a of E.playoffs.al) { const [x, y] = a.map(i => E.field.teams[i]), best = Math.min(...[...free].map(rank)); assert.equal(Math.min(rank(x), rank(y)), best); free.delete(x); free.delete(y); }

@@ -56,6 +56,11 @@ const tests = {
     const { p, text, log } = await phone(b, net); await p.goto(url + '?team=17860&event=ROPLM1'); await p.waitForSelector('.card'); await p.waitForTimeout(300); await p.evaluate(async () => { const c = await caches.open('waggle-data'); for (const k of await c.keys()) { const x = await (await c.match(k)).json(); x.at += 864e5; if (x.data.e) x.data.e.name = 'Old copy'; await c.put(k, new Response(JSON.stringify(x))); } });
     await p.reload(); await p.waitForFunction(() => document.querySelector('#event').textContent.includes('Zilele Roboticii')); assert.match(await text(), /20 of 28/); return log;
   },
+  async 'an event with two teams, a chosen event after a reload, any four robots'(b, url, net) {
+    const { p, text, log, tab } = await phone(b, net, { live: e => { if (e.code === 'ROBRLT') e.teams = e.teams.filter(t => [17860, 19064].includes(t.teamNumber)); } }); await p.goto(url + '?team=17860'); await p.waitForSelector('.card'); for (const h of ['#/rank', '#/picks', '#/matches', '#/teams', '#/team/17860', '#/now']) { await tab(h); assert.ok((await text()).length > 40, h); } await tab('#/rank'); assert.match(await text(), /Not enough teams yet/);
+    await p.click('#event'); await p.click('dialog button[data-v="ROPLM1"]'); await p.waitForSelector('text=20 of 28'); assert.match(p.url(), /event=ROPLM1/); await p.reload(); await p.waitForSelector('text=20 of 28');
+    await tab('#/matches'); for (const [i, t] of [19044, 19082, 17860, 37249].entries()) await p.fill(`input[name=t${i}]`, String(t)); await p.click('form.four button'); await p.waitForSelector('.four + .duel'); assert.match(await text('.duel'), /\d+%/); return log;
+  },
   async 'bad input: unknown team, team without event, hostile names'(b, url, net) {
     const x = await phone(b, net); await x.p.goto(url + '?team=404'); await x.p.waitForSelector('text=does not exist'); const { p, log, tab } = await phone(b, net, { evil: 1 }); await p.goto(url + '?team=17860'); await p.waitForSelector('.card'); for (const h of ['#/rank', '#/picks', '#/teams', '#/team/19044', '#/now']) await tab(h); await p.click('#event'); await p.waitForTimeout(300); assert.equal(await p.evaluate(() => window.hacked), undefined); assert.equal(await p.locator('main img').count(), 0); return [...x.log, ...log];
   },
