@@ -62,7 +62,7 @@ export function tips() {
 
 const icon = d => html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 export const ICON = {
-  now: icon('M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4ZM12 8v4.4l3 1.8'), rank: icon('M5 20v-7M12 20V5M19 20v-11'), picks: icon('M9 4.5 14 7.4v5.8l-5 2.9-5-2.9V7.4ZM18.5 14v6M15.5 17h6'),
+  scout: icon('M8 4.5H6v16h12v-16h-2M9 3h6v3.5H9ZM9 12.5l2.2 2.2L15.2 10.5'), now: icon('M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4ZM12 8v4.4l3 1.8'), rank: icon('M5 20v-7M12 20V5M19 20v-11'), picks: icon('M9 4.5 14 7.4v5.8l-5 2.9-5-2.9V7.4ZM18.5 14v6M15.5 17h6'),
   matches: icon('M4 6.5h16M4 12h16M4 17.5h10'), teams: icon('M9 11.5a3.6 3.6 0 1 0 0-7.2 3.6 3.6 0 0 0 0 7.2ZM2.8 20c.4-3.6 3-5.6 6.2-5.6s5.8 2 6.2 5.6M16 4.7a3.4 3.4 0 0 1 0 6.4M17.6 14.8c2 .6 3.3 2.4 3.6 5.2'),
   more: icon('M5 12h.01M12 12h.01M19 12h.01'), back: icon('M15 5l-7 7 7 7'), down: icon('M7 10l5 5 5-5'),
 };

@@ -5,9 +5,9 @@ import { day, matches } from './ftcscout.js';
 const r = (x, k) => Math.round(x * k) / k;
 
 export class Season {
-  // d: { upto, world, events: [[code, start, type, region, league, matches, world level]], teams: { number: [last season, [event, mu, v, leave, park, park, n], ...] } }
+  // d: { v (form of this file), league: { region: usual League Meet matches }, upto, world, events: [[code, start, type, region, league, matches, world level]], teams: { number: [points from past seasons, [event, mu, v, leave, park, park, n], ...] } }
   constructor(d) { this.d = d; this.codes = new Map(d.events.map((e, i) => [e[0], i])); }
-  static empty(last) { return new Season({ upto: 0, world: null, events: [], teams: Object.fromEntries([...last].map(([t, z]) => [t, [r(z, 100)]])) }); }
+  static empty(last) { return new Season({ v: 2, upto: 0, world: null, events: [], teams: Object.fromEntries([...last].map(([t, z]) => [t, [r(z, 100)]])) }); }
 
   // the model as it stood before this day (all of it when the day is not given)
   model(before = Infinity, only = null) {
