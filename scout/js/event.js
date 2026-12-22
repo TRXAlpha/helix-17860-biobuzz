@@ -3,12 +3,18 @@ import { day, matches, convert } from './ftcscout.js';
 import { table, line, top10, allianceCount, hasPlayoffs, hasMatches, BRACKET, TOP } from './rules.js';
 import { Field, forecast } from './forecast.js';
 import { worth } from './model.js';
+import { counted } from './sheet.js';
 
 // e, past: answers of the questions Q.event and Q.past. at: pretend that only this many matches are played (replay).
-export function readEvent(season, e, past, { at = null, done = [], runs = 1000, today = Date.now() / 864e5 } = {}) {
+// sheets: the match sheets of our scouts (sheet.js).
+// watch: { event: { match id: { red, blue } } } = who did more, seen by us. eyes: { team: { tips, at } } = what a robot does now, seen by us.
+export function readEvent(season, e, past, { at = null, done = [], runs = 1000, today = Date.now() / 864e5, watch = {}, eyes = {}, sheets = {} } = {}) {
   const start = day(e.start), ev = e.code, region = e.regionCode || '?', seen = new Set();
   let list = matches(e); const total = list.filter(m => m.played).length;
   if (at !== null) list = list.filter((m, i) => i < at || !m.po).map((m, i) => i < at ? m : { ...m, played: false });
+
+  // what our own people saw: who did the work in a match
+  const judged = m => { for (const c of ['red', 'blue']) { const x = watch[m.ev]?.[m.id]?.[c] ?? counted(sheets, m.ev, m.id, m[c].ts); if (x !== undefined) m[c].share = x; } return m; }; list.forEach(judged);
 
   // the teams, their names, and what they did before this event
   const before = past.teams.flatMap(t => t.team.matches.map(x => x.match)).filter(m => m.event.code !== ev && day(m.event.start) < start && !seen.has(m.event.code + m.id) && seen.add(m.event.code + m.id))
@@ -21,24 +27,31 @@ export function readEvent(season, e, past, { at = null, done = [], runs = 1000, 
   const carry = e.type === 'LeagueTournament' ? new Map(teams.map(t => [t, top10(lines.get(t) || [])])) : null;
 
   // the model before the event, then match by match: first say it, then learn from it
-  const model = season.model(Math.floor(start)); for (const m of before) if (!season.codes.has(m.ev)) model.add(m);
+  // the file does not know what we saw at older events: go back to the first one that we watched and learn again from there
+  const cut = Math.min(Math.floor(start), ...before.map(judged).filter(m => m.red.share !== undefined || m.blue.share !== undefined).map(m => Math.floor(m.first)));
+  const model = season.model(cut); for (const m of before) if (m.first >= cut || !season.codes.has(m.ev)) model.add(m);
   const prior = new Map(teams.map(t => [t, model.teams.get(t)?.n || 0]));
   const say = m => { const q = model.predict(m.red.ts, m.blue.ts, ev, m.day, region), s = x => ({ total: x.total, hive: x.hive, sd: x.sd, swarm: x.swarm, pol1: x.pol1, pol2: x.pol2 }); m.say = { p: q.p, red: s(q.red), blue: s(q.blue) }; };
-  for (const m of list) if (m.played) { say(m); model.add(m); } for (const m of list) if (!m.played) say(m);
+  // what our own people saw of a robot, in the order of time. A match that came later knows better.
+  let open = Object.entries(eyes).map(([t, x]) => ({ t: +t, tips: x.tips, day: x.at / 864e5 })).filter(x => teams.includes(x.t) && x.day > (prior.get(x.t) ? model.teams.get(x.t).day : 0));
+  const look = until => { open = open.filter(x => { if (x.day > until) return true; model.team(x.t, ev, Math.max(start, model.teams.get(x.t)?.day || 0), region); model.see(x.t, ev, x.tips); return false; }); };
+  for (const m of list) if (m.played) { look(m.day); say(m); model.add(m); } if (at === null) look(Infinity); for (const m of list) if (!m.played) say(m);
 
   const rank = table(list, teams, carry), last = list.filter(m => m.played).at(-1), now = last ? last.day : start;
   const field = teams.length >= 4 ? new Field(model, ev, now, region, teams) : null, N = teams.length, n = allianceCount(N);
   const quals = list.filter(m => !m.po), qualsDone = quals.length > 0 && quals.every(m => m.played);
   const po = playoffState(list, n, field), picks = po.known ? po.al : done;
-  // a League Tournament that is still days away: most teams will play more League Meets before it
-  const fill = field && carry && !quals.length && start > today + 1 ? teams.filter(t => carry.get(t).length < TOP) : [];
-  const run = (fill, k) => forecast({ field, type: e.type, matches: list, carry, fill, lines: rankLines(list), alliances: po.full ? po.al : null, done: picks, known: po.winner }, k, 7 + list.length + (last?.id || 0));
-  const fc = field && run(fill, fill.length ? runs * .4 : runs), without = t => run(fill.filter(x => x !== t), runs * .4).find(x => x.t === t);
+  // a League Tournament that is still days away: the teams will play more League Meets before it, as many as in this region last season
+  const usual = season.d.league?.[region] || 15, played = t => lines.get(t)?.length || 0, fill = field && carry && !quals.length && start > today + 1 ? teams.map(t => [t, Math.max(0, usual - played(t))]).filter(x => x[1]) : [];
+  const keep = fill.length ? [] : null, run = (fill, k, f = field, anew) => forecast({ field: f, keep, anew, type: e.type, matches: list, carry, fill, lines: rankLines(list), alliances: po.full ? po.al : null, done: picks, known: po.winner }, k, 7 + list.length + (last?.id || 0));
+  const fc = field && run(fill, fill.length ? runs * .4 : runs);
+  const plan = (t, k) => run([...fill.filter(x => x[0] !== t), [t, Math.min(k, 60)]], runs * .3, field, [field.ix.get(t)]).find(x => x.t === t);      // what if team t plays k more league matches
+  const what = (t, hive, own) => run(fill, runs * .3, field.better(field.ix.get(t), hive, own), [field.ix.get(t)]).find(x => x.t === t);      // what if its robot gets better
   const by = new Map(teams.map(t => { const s = model.team(t, ev, now, region); return [t, { t, name: info.get(t)?.name || 'Team ' + t, city: info.get(t)?.city, worth: worth(s), hive: s.mu, sd: Math.sqrt(s.v), odds: model.odds(s), n: s.n, before: prior.get(t) }]; }));
   rank.forEach(r => Object.assign(by.get(r.t), { row: r })); fc?.forEach(f => Object.assign(by.get(f.t), { fc: f }));
   [...by.values()].sort((a, b) => b.worth - a.worth).forEach((x, i) => { x.place = i + 1; });
   const ok = list.filter(m => m.played && m.red.tot !== m.blue.tot);
-  return { e, ev, region, start, end: day(e.end), list, total, teams: by, rank, carry, lines, fill, without, model, field, quals, qualsDone, playoffs: po, withPlayoffs: !!field && (hasPlayoffs(e.type) || po.known), n, now,
+  return { e, ev, region, start, end: day(e.end), list, total, teams: by, rank, carry, lines, fill, usual, plan, what, model, field, quals, qualsDone, playoffs: po, withPlayoffs: !!field && (hasPlayoffs(e.type) || po.known), n, now,
     hits: { n: ok.length, right: ok.filter(m => m.say.p > .5 === m.red.tot > m.blue.tot).length }, late: delay(list), played: list.filter(m => m.played).length };
 }
 

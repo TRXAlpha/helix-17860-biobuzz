@@ -3,15 +3,16 @@ import { Q, SEASON, day, newEvents } from './ftcscout.js';
 import { Season } from './season.js';
 import { readEvent, pickEvent, playable } from './event.js';
 import { forMatch, forSeason } from './advice.js';
-import { draft, pickOdds, random } from './forecast.js';
+import { answers, pickOdds } from './forecast.js';
 import { LEVELS, TOP, hasMatches } from './rules.js';
 import { worth } from './model.js';
 import { html, pc, nth, sign, clock, date, comb, ranks, range, history, honesty, tips, logo, ICON } from './ui.js';
+import { ASK, FOULS, count, counted, summary, clean } from './sheet.js';
 import { get, set, recall, remember, answer } from './store.js';
 
 const url = new URL(location), $ = q => document.querySelector(q), today = () => Date.now() / 864e5, isoDay = () => new Date().toLocaleDateString('sv');
 const S = { team: +url.searchParams.get('team') || get('team', 0), code: url.searchParams.get('event') || null, at: url.searchParams.has('at') ? +url.searchParams.get('at') : null,
-  notes: get('notes', {}), taken: get('taken', {}), mine: true, sort: 'worth', E: null, status: 'load' };
+  notes: get('notes', {}), watch: get('watch', {}), eyes: get('eyes', {}), sheets: get('sheets', {}), seat: get('seat', null), taken: get('taken', {}), mine: true, sort: 'worth', E: null, status: 'load' };
 if (S.team) set('team', S.team);
 const TAGS = ['Broke down', 'Fast', 'Good driver', 'Strong auto', 'Gets fouls', 'Do not pick'];
 
@@ -36,10 +37,11 @@ const live = () => S.E && S.at === null && today() > S.E.start - .5 && today() <
 const fail = (text, soft) => { S.error = { text, soft }; S.E = null; S.status = 'off'; draw(); };
 
 function compute() {
-  const [a, b] = S.data, key = JSON.stringify([a.data.e.matches, S.at, S.taken[a.data.e.code], S.season.d.upto]);
+  const [a, b] = S.data; if (route()[0] === 'sheet' && S.E?.ev === a.data.e.code) return pill();     // a scout is counting: no long sums now, leaving the sheet does them
+  const key = JSON.stringify([a.data.e.matches, S.at, S.taken[a.data.e.code], S.season.d.upto, S.watch, S.eyes, S.sheets]);
   if (S.key === key) return S.drawn === location.hash ? pill() : draw(); S.key = key; S.error = null; S.odds = null;
-  const done = (S.taken[a.data.e.code] || []); let E = readEvent(S.season, a.data.e, b.data.e, { at: S.at });
-  if (done.length && !E.playoffs.known) E = readEvent(S.season, a.data.e, b.data.e, { at: S.at, done: done.map(p => p.map(t => E.field.ix.get(t))) });
+  const done = (S.taken[a.data.e.code] || []), own = { at: S.at, watch: S.watch, eyes: S.eyes, sheets: S.sheets }; let E = readEvent(S.season, a.data.e, b.data.e, own);
+  if (done.length && !E.playoffs.known) E = readEvent(S.season, a.data.e, b.data.e, { ...own, done: done.map(p => p.map(t => E.field.ix.get(t))) });
   S.E = E; draw();
 }
 
@@ -47,7 +49,7 @@ function compute() {
 // readEvent() learns the past matches of its teams from FTCScout. No server and a very old file: the phone does the work itself.
 async function learn(force) {
   if (S.at !== null || (!force && Date.now() - get('learned', 0) < 432e5)) return; let s = S.season, n = 0;
-  try { const r = await fetch('api/season'), d = r.ok && await r.json(); if (d && d.season === SEASON && d.upto >= s.d.upto && d.events.length > s.d.events.length) { n = d.events.length - s.d.events.length; s = new Season(d); } } catch { /* no server */ }
+  try { const r = await fetch('api/season'), d = r.ok && await r.json(); if (d && d.season === SEASON && d.v === s.d.v && d.upto >= s.d.upto && d.events.length > s.d.events.length) { n = d.events.length - s.d.events.length; s = new Season(d); } } catch { /* no server */ }
   if (force || today() - s.d.upto > 21) try {
     const m = s.model(), list = await newEvents(s.codes, s.d.upto - 14, today(), (a, b) => note(`Learning new events: ${a} of ${b}`));
     for (const [i, e] of list.entries()) { s.add(e, m); if (i % 8 === 7) await new Promise(f => setTimeout(f)); } n += list.length;
@@ -67,14 +69,20 @@ const has = (m, t) => m.red.ts.includes(t) || m.blue.ts.includes(t), T = t => S.
 const label = m => m.po ? m.final ? 'Final' : 'P' + m.series : 'Q' + m.num;
 const team = (t, more) => html`<a class="team ${t === S.team ? 'me' : ''}" href="#/team/${t}"><b>${t}</b> <span>${name(t)}</span>${more}</a>`;
 const plays = t => { const m = S.E.list.find(m => !m.played && has(m, t)); return m ? html`<small>plays ${label(m)}${start(m) ? ' at ' + clock(start(m), S.E.e.timezone) : ''}</small>` : ''; };
-const flags = t => (S.notes[t]?.tags || []).map(x => html`<i class="flag">${x}</i>`);
+const broke = t => { const s = summary(S.sheets, t); return s?.broke ? [`broke ${s.broke} of ${s.n}`] : []; };
+const flags = t => [...(S.eyes[t] ? [S.eyes[t].tips ? `${S.eyes[t].tips} tips alone` : 'broken'] : []), ...broke(t), ...(S.notes[t]?.tags || [])].map(x => html`<i class="flag">${x}</i>`);
+// Slow sums: draw the screen first, then do the jobs one by one, then draw again. Gives null until all are done.
+function slowly(key, jobs) {
+  const E = S.E, done = []; if (E[key] === undefined) { E[key] = null; const step = () => { if (S.E !== E) return; if (done.length < jobs.length) { done.push(jobs[done.length]()); return setTimeout(step, 20); } E[key] = done; if (S.drawn === location.hash && !['picks', 'team'].includes(route()[0])) draw(); }; setTimeout(step, 80); }
+  return E[key];
+}
 const card = (title, body, side, kind) => html`<section class="card ${kind || ''}"><header><h2>${title}</h2>${side && html`<small>${side}</small>`}</header>${body}</section>`;
 const start = m => m.at ? m.at + S.E.late * 6e4 : null;
 const wait = m => { const n = S.E.list.filter(x => !x.played && !x.po === !m.po && x.id < m.id).length; return n ? `${n} match${n > 1 ? 'es' : ''} before it.` : 'This match is up next.'; };
 
 const HEAD = ['Points', 'Tips', 'Leave', 'Park auto', 'Park end'];
 function robots(list, extra) {                              // list: [[team, class], ...]; extra: one more column [title, value of a team]
-  return html`<div class="scroll"><table class="robots"><thead><tr><th>Robot${[...HEAD, ...(extra ? [extra[0]] : [])].map(h => html`<th>${h}`)}</thead><tbody>${list.map(([x, c]) => html`<tr class="${c || ''}"><td>${team(x.t, flags(x.t))}<td><b>${x.n ? '' : '~'}${Math.round(x.worth)}</b><td>${x.n ? (Math.max(0, x.hive) / 20).toFixed(1) : '–'}${x.odds.map(o => html`<td class="${o < .5 ? 'low' : ''}">${x.n ? Math.round(100 * o) + '%' : '–'}`)}${extra && html`<td>${extra[1](x)}`}</tr>`)}</tbody></table></div>${list.some(([x]) => !x.n) && html`<p class="fine">~ No match yet this season. This is a guess from last season.</p>`}`;
+  return html`<div class="scroll"><table class="robots"><thead><tr><th>Robot${[...HEAD, ...(extra ? [extra[0]] : [])].map(h => html`<th>${h}`)}</thead><tbody>${list.map(([x, c]) => html`<tr class="${c || ''}"><td>${team(x.t, flags(x.t))}<td><b>${x.n ? '' : '~'}${Math.round(x.worth)}</b><td>${x.n ? (Math.max(0, x.hive) / 20).toFixed(1) : '–'}${x.odds.map(o => html`<td class="${o < .5 ? 'low' : ''}">${x.n ? Math.round(100 * o) + '%' : '–'}`)}${extra && html`<td>${extra[1](x)}`}</tr>`)}</tbody></table></div>${list.some(([x]) => !x.n) && html`<p class="fine">~ No match yet this season. This is a guess from past seasons.</p>`}`;
 }
 
 function duel(m) {                                          // red against blue, with the chance to win
@@ -97,8 +105,56 @@ const chances = m => { const s = m.red.ts.includes(S.team) ? m.say.red : m.say.b
 
 function row(m) {                                           // one line in a match list
   const w = m.played && m.red.tot !== m.blue.tot ? m.red.tot > m.blue.tot : null, right = w !== null && w === m.say.p > .5, side = (c, s, won) => html`<span class="al ${c} ${won ? 'won' : ''}">${s.ts.map(t => html`<b class="${t === S.team ? 'me' : ''}">${t}</b>`)}</span>`;
-  return html`<li class="match ${!S.mine && has(m, S.team) ? 'mine' : ''}"><span class="no">${label(m)}<small>${m.played ? '' : start(m) ? clock(start(m), S.E.e.timezone) : ''}</small></span>${side('red', m.red, w === true)}${side('blue', m.blue, w === false)}
+  return html`<li class="match ${!S.mine && has(m, S.team) ? 'mine' : ''}"><a class="no" href="#/match/${m.id}">${label(m)}<small>${m.played ? watched(m) ? '👁' : '' : start(m) ? clock(start(m), S.E.e.timezone) : ''}</small></a>${side('red', m.red, w === true)}${side('blue', m.blue, w === false)}
     <span class="res">${m.played ? html`<b>${m.red.tot}–${m.blue.tot}</b><small class="${w === null ? '' : right ? 'hit' : 'miss'}">${w === null ? 'tie' : right ? '✓ called it' : '✗ missed'}</small>` : html`<b class="${m.say.p > .5 ? 'r' : 'b'}">${pc(Math.max(m.say.p, 1 - m.say.p))}</b><small>${m.say.p > .5 ? 'red' : 'blue'} wins</small>`}</span></li>`;
+}
+
+// Who did the HIVE work? One tap for each alliance. Nobody publishes this, so only our app knows it.
+const SHARE = [[1, 'All'], [.75, 'More'], [.5, 'Equal'], [.25, 'More'], [0, 'All']], seen = (m, c) => S.watch[S.E.ev]?.[m.id]?.[c], balls = (m, c) => counted(S.sheets, S.E.ev, m.id, m[c].ts), watched = m => ['red', 'blue'].every(c => (seen(m, c) ?? balls(m, c)) !== undefined);
+const who = m => ['red', 'blue'].map(c => html`<div class="who ${c}"><b>${m[c].ts[0]}</b><b>${m[c].ts[1]}</b>${seen(m, c) === undefined && balls(m, c) !== undefined && html`<small>Counted: ${pc(balls(m, c))} of the balls by ${m[c].ts[0]}</small>`}<div role="group" aria-label="Who did more: ${m[c].ts[0]} or ${m[c].ts[1]}">${SHARE.map(([v, n], i) => html`<button data-do="work" data-m="${m.id}" data-c="${c}" data-v="${v}" aria-pressed="${seen(m, c) === v}" aria-label="${v === .5 ? 'Equal' : `${n} by ${m[c].ts[+(i > 2)]}`}">${n}</button>`)}</div></div>`);
+function eyesCard() {                                       // the last matches that nobody of us has judged yet
+  const { E } = S, L = E.list.filter(m => m.played), todo = L.slice(-6).filter(m => !watched(m)).slice(-2).reverse(), n = L.filter(watched).length; if (!todo.length) return '';
+  return card('Who did the work?', html`${todo.map(m => html`<h3><a href="#/match/${m.id}">${label(m)}</a></h3>${who(m)}`)}<p class="fine">Pollen in the HIVE only. The public data knows just the sum of two robots. You see who did it, and rivals do not.</p>`, `${n} of ${L.length} matches judged`);
+}
+
+function matchPage(id) {
+  const m = S.E?.list.find(m => m.id === id); if (!m) return html`<button class="backlink" data-do="back">${ICON.back} Back</button><p class="lead">This match is not in the event on the screen. Open Matches and choose one.</p>`;
+  return html`<button class="backlink" data-do="back">${ICON.back} Back</button><h1>${label(m)}${m.played ? ` · ${m.red.tot}–${m.blue.tot}` : ''}</h1>${card(m.played ? 'What the app said before it' : 'Prediction', html`${duel(m)}${robots([...m.red.ts.map(t => [T(t), 'red']), ...m.blue.ts.map(t => [T(t), 'blue'])])}`)}
+    ${card('Who did the work?', html`${who(m)}<p class="fine">Pollen in the HIVE only, without LEAVE and PARK. Tap the same button again to clear it. ${m.played ? 'The ratings change at once.' : 'It counts when the score is published.'} Two match sheets of one alliance give this number for free.</p>`, 'saved on this phone')}
+    ${card('Match sheets', html`<div class="four">${seats(m)}</div>`)}`;
+}
+
+// ---------------------------------------------------------------- the match sheet
+
+const SEATS = ['Red 1', 'Red 2', 'Blue 1', 'Blue 2'], robotAt = (m, i) => [...m.red.ts, ...m.blue.ts][i], sheet = (m, t) => S.sheets[S.E.ev]?.[m.id]?.[t];
+const seats = m => [0, 1, 2, 3].map(i => { const t = robotAt(m, i), s = sheet(m, t); return html`<a class="seat ${i < 2 ? 'r' : 'b'} ${s ? 'done' : ''}" href="#/sheet/${m.id}/${t}"><b>${t}</b><small>${s ? `${count(s).in} in of ${count(s).all}` : 'no sheet'}</small></a>`; });
+function scout() {                                          // four scouts, four seats: the app leads each one from robot to robot
+  const { E } = S, L = E.list; if (!L.length) return card('Scouting starts with the schedule', html`<p>The schedule comes out at the event. Then each scout chooses a seat here and counts one robot a match.</p>`);
+  const open = L.findIndex(m => !m.played), from = open < 0 ? L.length - 4 : open, cur = S.seat === null ? null : L.slice(Math.max(0, open)).find(m => !m.played && !sheet(m, robotAt(m, S.seat))), done = Object.values(S.sheets[E.ev] || {}).reduce((n, m) => n + Object.keys(m).length, 0);
+  return html`${card('Your seat', html`<div class="chips">${SEATS.map((n, i) => html`<button data-do="seat" data-v="${i}" aria-pressed="${S.seat === i}">${n}</button>`)}</div>${cur ? html`<a class="go big" href="#/sheet/${cur.id}/${robotAt(cur, S.seat)}">Scout ${robotAt(cur, S.seat)} in ${label(cur)}</a>` : html`<p class="fine">${S.seat === null ? 'Four scouts, four seats. Each one follows the same seat in every match.' : 'No open match for this seat.'}</p>`}`, `${done} sheets`)}
+    ${card('Put the phones together', html`<p>Each scout sends a link. One phone opens all links and has everything.</p><button class="go" data-do="share">Send my sheets</button><form data-do="paste" class="line"><input name="link" placeholder="Or paste a link here" aria-label="Link from a teammate"><button>Add</button></form>`)}
+    ${card('Matches', html`${L.slice(S.allSheets ? 0 : Math.max(0, from - 2), S.allSheets ? undefined : from + 5).map(m => html`<h3>${label(m)}${start(m) ? html` <small>${clock(start(m), E.e.timezone)}</small>` : ''}</h3><div class="four">${seats(m)}</div>`)}${!S.allSheets && L.length > 7 && html`<button data-do="allsheets">Show all ${L.length}</button>`}`)}`;
+}
+
+function sheetPage(id, t) {
+  const m = S.E?.list.find(m => m.id === id), i = m ? [0, 1, 2, 3].find(i => robotAt(m, i) === t) : undefined; if (i === undefined) return matchPage(-1);
+  const s = sheet(m, t) || {}, at = `data-m="${id}" data-t="${t}"`, c = count(s), next = S.E.list[S.E.list.indexOf(m) + 1], raw = (k, v, on, n) => html`<button data-do="ask" data-k="${k}" data-v="${v}" aria-pressed="${on}">${n}</button>`;
+  S.sheet = { m: id, t }; if (S.phaseOf !== id + '/' + t) { S.phaseOf = id + '/' + t; S.auto = !/[IM]/.test(s.log || ''); }
+  return html`<button class="backlink" data-do="back">${ICON.back} Back</button><h1 class="who ${i < 2 ? 'red' : 'blue'}">${label(m)} · ${t} <small>${name(t)}</small></h1>
+    ${card('Launches', html`<div class="phase">${[[true, 'Auto'], [false, 'Teleop']].map(([v, n]) => html`<button data-do="phase" data-v="${v ? 1 : ''}" aria-pressed="${S.auto === v}">${n}</button>`)}</div><div class="tap"><button class="in" data-do="tap" data-v="i"><b id="in">${S.auto ? c.autoIn : c.teleIn}</b>IN</button><button class="miss" data-do="tap" data-v="m"><b id="miss">${S.auto ? c.auto - c.autoIn : c.tele - c.teleIn}</b>MISS</button></div><div class="line"><p class="fine" id="sum">${tally(c)}</p><button data-do="untap">Undo</button></div>`, 'one tap for each ball')}
+    ${card('After the match', html`${ASK.map(([k, q, o]) => html`<h3>${q}</h3><div class="chips">${o.map((n, v) => raw(k, v, s[k] === v, n))}</div>`)}${FOULS.map(([k, n]) => html`<div class="line step"><span>${n}</span><button data-do="foul" data-k="${k}" data-v="-1" aria-label="One less: ${n}">−</button><b>${s[k] || 0}</b><button data-do="foul" data-k="${k}" data-v="1" aria-label="One more: ${n}">+</button></div>`)}
+      <h3>Note about ${t}</h3><textarea data-note="${t}" rows="2" placeholder="What the numbers cannot say" aria-label="Note for team ${t}">${S.notes[t]?.text || ''}</textarea>`, 'saved at once, also offline')}
+    ${next ? html`<a class="go big" href="#/sheet/${next.id}/${robotAt(next, i)}">Next: ${robotAt(next, i)} in ${label(next)}</a>` : ''}<button data-do="wipe">Delete this sheet</button>`;
+}
+const tally = c => `Auto ${c.autoIn} of ${c.auto}. Teleop ${c.teleIn} of ${c.tele}.${c.all ? ` ${pc(c.in / c.all)} in.` : ''}`;
+function write(change) {                                    // change the open sheet and save it
+  const { m, t } = S.sheet, e = (S.sheets[S.E.ev] ||= {})[m] ||= {}, s = e[t] ||= { log: '' }; change(s); s.at = Date.now(); set('sheets', S.sheets); const c = count(s);
+  if ($('#in')) { $('#in').textContent = S.auto ? c.autoIn : c.teleIn; $('#miss').textContent = S.auto ? c.auto - c.autoIn : c.tele - c.teleIn; $('#sum').textContent = tally(c); }     // no redraw: a second finger may be down
+}
+
+function ours(t) {                                          // the sheets of one robot, for its page
+  const s = summary(S.sheets, t); if (!s) return ''; const x = (n, v, m) => v === null ? '' : html`<div><small>${n}</small><b>${v}</b>${m && html`<small>${m}</small>`}</div>`;
+  return card('Our match sheets', html`<div class="tiles">${x('Balls in', s.in.toFixed(1), 'a match')}${x('Accuracy', s.hit === null ? null : pc(s.hit))}${x('In auto', s.autoIn.toFixed(1), 'a match')}${x('Auto works', s.auto === null ? null : pc(s.auto))}${x('Broke down', s.broke, `of ${s.n}`)}${x('Driving', s.drive === null ? null : s.drive.toFixed(1), 'of 5')}${x('Fouls', s.fouls.toFixed(1), 'a match')}</div><p class="fine">${[s.kind && `Launches: ${s.kind}.`, s.flower && `FLOWER: ${s.flower}.`, s.role && `Role: ${s.role}.`].filter(Boolean).join(' ')}</p>`, `${s.n} match${s.n > 1 ? 'es' : ''}`);
 }
 
 // ---------------------------------------------------------------- screens
@@ -111,6 +167,7 @@ function now() {
   if (show) out.push(card(me ? 'Your next match' : 'Next match', html`<p class="fine">${wait(show)}${E.late > 4 ? ` The event runs ${E.late} minutes late.` : ''}</p>${duel(show)}${me && html`${!show.po && chances(show)}${todo(show)}`}${robots([...show.red.ts.map(t => [T(t), 'red']), ...show.blue.ts.map(t => [T(t), 'blue'])])}`, html`${label(show)}${start(show) ? ` · ${clock(start(show), E.e.timezone)}` : ''}`, 'hero'));
   else if (me) out.push(result(me));
   if (E.e.liveStreamURL && live()) out.push(html`<p class="lead"><a href="${/^https?:/.test(E.e.liveStreamURL) ? E.e.liveStreamURL : '#'}" target="_blank" rel="noopener">Watch the live stream</a></p>`);
+  if (live() && !E.playoffs.full) out.push(eyesCard());
   if (me && !E.qualsDone) out.push(outlook(me));
   if (me) { const L = E.list.filter(m => has(m, S.team) && m !== next); if (L.length) out.push(card('Your matches', html`<ul class="matches">${L.map(row)}</ul>`)); }
   if (E.playoffs.known) out.push(alliances());
@@ -134,21 +191,25 @@ function outlook(me) {
 
 function before() {                                         // the schedule is not out yet
   const { E } = S, me = T(S.team), days = Math.ceil(E.start - today()), out = [];
-  if (me && E.carry) { const have = E.carry.get(S.team).length, need = TOP - have, w = need && E.fill.length ? E.alone ??= E.without(S.team) : null, meets = (S.meets?.list || []).filter(m => m.leagueCode === E.e.leagueCode && m.start >= isoDay() && day(m.start) < E.start).sort((a, b) => a.start < b.start ? -1 : 1);
-    if (need) out.push(card(`You have ${have} of ${TOP} league matches`, html`<p class="big"><b>${need} to go.</b> Each missing match counts as zero in the ranking.</p>
-      ${w && html`<table class="versus"><thead><tr><th><th>Likely rank<th>Lead an alliance</thead><tbody><tr><th>You play ${need} more<td><b>${me.fc.low}–${me.fc.high}</b><td><b>${pc(me.fc.lead)}</b><tr><th>You play none<td><b>${w.low}–${w.high}</b><td><b>${pc(w.lead)}</b></tbody></table>`}
-      ${meets.length ? html`<h3>League Meets before the tournament</h3><ul class="plain">${meets.map(m => html`<li><b>${date(day(m.start), 1)}</b> ${m.name}<small>${m.location.city}</small></li>`)}</ul><p class="fine">Ask the host for a place. The best ${TOP} matches count, so more meets never hurt.</p>` : ''}`)); }
+  if (me && E.carry) {
+    const have = E.lines.get(S.team)?.length || 0, meets = (S.meets?.list || []).filter(m => m.start >= isoDay() && day(m.start) < E.start).sort((a, b) => (b.leagueCode === E.e.leagueCode) - (a.leagueCode === E.e.leagueCode) || (a.start < b.start ? -1 : 1)), mine = m => m.leagueCode === E.e.leagueCode;
+    const been = S.me?.events.filter(x => x.event.type === 'LeagueMeet' && x.event.hasMatches).length, per = been ? Math.max(5, Math.min(6, Math.round(have / been))) : 5, steps = [0, 1, 2, 3, 4], L = E.fill.length ? slowly('steps', steps.map(k => () => E.plan(S.team, k * per))) : null;
+    if (E.fill.length) out.push(card(`You have ${have} league match${have === 1 ? '' : 'es'}`, html`<p class="big"><b>Play more League Meets.</b> Only your best ${TOP} matches count${have < TOP ? ', and each missing one is a zero' : ''}. The others get about ${E.usual} matches to choose from.</p>
+      <table class="versus"><thead><tr><th>More meets<th>Likely rank<th>Lead<th>Win event</thead><tbody>${steps.map(k => { const f = L?.[k]; return html`<tr><th>${k || 'None'}<small>${have + k * per} matches</small><td><b>${f ? `${f.low}–${f.high}` : '…'}</b><td><b>${f ? pc(f.lead) : '…'}</b><td><b>${f ? pc(f.win) : '…'}</b></tr>`; })}</tbody></table>
+      ${meets.length ? html`<h3>League Meets before the tournament</h3><ul class="plain">${meets.slice(0, S.allMeets ? 99 : 6).map(m => html`<li><b>${date(day(m.start), 1)}</b> <span>${m.name}${mine(m) ? html` <i class="flag">your league</i>` : ''}</span><small>${m.location.city}</small></li>`)}</ul>${meets.length > 6 && !S.allMeets ? html`<button data-do="meets">Show all ${meets.length}</button>` : ''}<p class="fine">The rules count matches of any League Meet, also in other leagues. Ask the host for a place.</p>` : ''}`));
+  }
   if (me && E.field) out.push(outlook(me), improve(me));
   const top = [...E.teams.values()].sort((a, b) => b.worth - a.worth).slice(0, 8);
   out.push(card('Strongest robots', robots(top.map(x => [x])), `${E.teams.size} teams`));
-  return html`<p class="lead">${LEVELS[E.e.type] || 'Event'}${days > 0 ? ` in ${days} day${days > 1 ? 's' : ''}` : ''}. The schedule is not out yet.${E.fill.length ? ' The forecast expects that every team plays its 10 league matches.' : ''}</p>${out}`;
+  return html`<p class="lead">${LEVELS[E.e.type] || 'Event'}${days > 0 ? ` in ${days} day${days > 1 ? 's' : ''}` : ''}. The schedule is not out yet.${E.fill.length ? ` The forecast expects that every team ends with about ${E.usual} league matches, like last season.` : ''}</p>${out}`;
 }
 
 function improve(me) {
-  const a = forSeason(me, [...S.E.teams.values()]); if (!a.list.length) return ''; const max = Math.max(...a.list.map(x => x.gain));
-  return card('What to improve first', html`<ul class="bars">${a.list.map(x => html`<li><span>${x.tip ? 'One more HIVE TIP' : `Always ${x.what}`}${x.from !== undefined ? html` <small>now ${pc(x.from)}</small>` : ''}</span><i style="width:${Math.max(1, 62 * x.gain / max)}%"></i><b>${sign(x.gain, 2)}</b></li>`)}</ul>`, 'ranking points a match');
+  const { E } = S, a = forSeason(me, [...E.teams.values()]); if (!a.list.length) return ''; const max = Math.max(...a.list.map(x => x.gain)), big = E.withPlayoffs && !E.qualsDone;
+  const ifs = [['Your robot today', 0], ['Always LEAVE and PARK', 0, [1, 1, 1]], ['One more HIVE TIP', 20], ['Both', 20, [1, 1, 1]], ['Two more HIVE TIPS, LEAVE and PARK', 40, [1, 1, 1]]]; const got = big && slowly('ifs', ifs.map(([, h, o]) => () => E.what(S.team, h, o)));
+  return card('What to improve first', html`<ul class="bars">${a.list.map(x => html`<li><span>${x.tip ? 'One more HIVE TIP' : `Always ${x.what}`}${x.from !== undefined ? html` <small>now ${pc(x.from)}</small>` : ''}</span><i style="width:${Math.max(1, 62 * x.gain / max)}%"></i><b>${sign(x.gain, 2)}</b></li>`)}</ul>
+    ${big && html`<h3>What it does to this event</h3><table class="ifs"><thead><tr><th><th>Lead<th>Win event</thead><tbody>${ifs.map(([n], i) => html`<tr><td>${n}<td><b>${got ? pc(got[i].lead) : '…'}</b><td><b>${got ? pc(got[i].win) : '…'}</b></tr>`)}</tbody></table>`}`, 'ranking points a match');
 }
-
 const alliances = () => card('Alliances', html`<ol class="alliances">${S.E.playoffs.al.map((a, k) => a && !a.includes(undefined) ? html`<li><b>${k + 1}</b>${a.map(i => team(S.E.field.teams[i]))}<span>${pc(T(S.E.field.teams[a[0]]).fc.win)}</span></li>` : '')}</ol>`, 'chance to win');
 
 function replay() {                                         // step back in time: what did the app say then?
@@ -172,16 +233,23 @@ function picks() {
   if (me && !gone.has(my)) {
     S.odds ??= odds(f, order, done, my, E); const o = S.odds, goal = Math.max(...o.list.map(x => x.win)) < .03 ? 'final' : 'win', step = x => Math.round(100 * x[goal]), row = x => { const t = T(f.teams[x.i]); return html`<tr><td>${team(t.t, [flags(t.t), plays(t.t)])}<td><b>${pc(x[goal])}</b><td class="${x.free < .5 ? 'low' : ''}">${pc(x.free)}<td>${Math.round(t.worth)}${E.qualsDone && k < E.n && html`<td><button data-do="take" data-t="${t.t}">Taken</button>`}</tr>`; };
     if (o.lead > .5) out.push(card('Best partners for you', html`<table class="list"><thead><tr><th>Team<th>${goal === 'win' ? 'Win event' : 'Reach final'}<th>Still free<th>Points${E.qualsDone && k < E.n && html`<th>`}</thead><tbody>${[...o.list].sort((a, b) => step(b) - step(a) || f.worth[b.i] - f.worth[a.i]).map(row)}</tbody></table><p class="fine">${goal === 'win' ? 'Win event: your chance to win the event' : 'Reach final: your chance to play in the final'} with this partner. Still free: the chance that nobody takes it before your turn.</p>`, E.qualsDone ? '' : 'if the quals end as expected'));
-    else out.push(card('Who can pick you', html`<ul class="plain">${o.by.length ? o.by.map(([i, p]) => html`<li>${team(f.teams[i], flags(f.teams[i]))}<b class="r">${pc(p)}</b></li>`) : html`<li>Nobody, most likely. Show a strong match before the selection.</li>`}</ul><p class="fine">Talk to these teams first. ${E.qualsDone ? '' : `You have a ${pc(me.fc.lead)} chance to lead an alliance yourself.`}</p>`, `${pc(o.any)} to be picked`));
+    else if (o.by.length) out.push(card('Who can pick you', invited(o, f), `${pc(o.any)} to be picked`));
+    else out.push(card('Who can pick you', html`<p>Nobody, most likely. Show a strong match before the selection, and talk to the captains.</p>`, `${pc(o.any)} to be picked`));
   }
   if (E.qualsDone && k < E.n) { const free = order.filter(i => !gone.has(i) && i !== lead); out.push(card('Still free', html`<table class="list"><thead><tr><th>Rank<th>Team<th>Points<th></thead><tbody>${free.map(i => { const t = T(f.teams[i]); return html`<tr class="${t.t === S.team ? 'mine' : ''}"><td class="n">${t.row.rank}<td>${team(t.t, flags(t.t))}<td>${Math.round(t.worth)}<td><button data-do="take" data-t="${t.t}">Taken</button></tr>`; })}</tbody></table>`)); }
   return out;
 }
 
 function odds(f, order, done, my, E) {                      // our role in the selection, and what each partner is worth
-  const rnd = random(11), by = new Map(), R = 400; let lead = 0; for (let q = 0; q < R; q++) { const al = draft(f, order, E.n, rnd, done), a = al.find(a => a.includes(my)); if (a) a[0] === my ? lead++ : by.set(a[0], (by.get(a[0]) || 0) + 1); }
-  const gone = new Set(done.flat()), bad = i => S.notes[f.teams[i]]?.tags?.includes('Do not pick'), options = order.filter(i => i !== my && !gone.has(i) && !bad(i)).sort((a, b) => f.worth[b] - f.worth[a]).slice(0, 12);
-  return { lead: lead / R, any: [...by.values()].reduce((a, b) => a + b, 0) / R, by: [...by].map(([i, c]) => [i, c / R]).sort((a, b) => b[1] - a[1]).slice(0, 6), list: lead > R / 2 ? pickOdds({ field: f, order, done, lead: my, options, runs: 400, seed: 3 }).filter(x => x.free > .02) : [] };
+  const a = answers({ field: f, order, done, me: my }), gone = new Set(done.flat()), bad = i => S.notes[f.teams[i]]?.tags?.includes('Do not pick'), options = order.filter(i => i !== my && !gone.has(i) && !bad(i)).sort((a, b) => f.worth[b] - f.worth[a]).slice(0, 12);
+  return { ...a, list: a.lead > .5 ? pickOdds({ field: f, order, done, lead: my, options, runs: 400, seed: 3 }).filter(x => x.free > .02) : [] };
+}
+
+function invited(o, f) {                                    // yes or no to each captain. Rule T702: after a no, nobody else can ask us, but we can still lead.
+  const small = Math.max(o.no.win, ...o.by.map(x => x.win)) < .03, v = x => small ? x.points : 100 * x.win, near = small ? 1 : 3, best = [...o.by].sort((a, b) => v(b) - v(a))[0], sure = o.by.filter(x => v(x) > v(o.no) + near), no = o.by.filter(x => v(x) < v(o.no) - near);
+  return html`<p class="plan">${best && v(best) > v(o.no) + near ? `Talk to ${f.teams[best.i]} first. ` : ''}${!no.length ? 'Say yes to every captain here.' : !sure.length ? 'Say no and lead your own alliance.' : `Say no to ${no.map(x => f.teams[x.i]).join(', ')}.`}</p>
+    <table class="list"><thead><tr><th>If you say yes to<th>Asks you<th>Win event<th>Adv. points</thead><tbody>${o.by.map(x => html`<tr><td>${team(f.teams[x.i], flags(f.teams[x.i]))}<td>${pc(x.p)}<td><b>${pc(x.win)}</b><td>${x.points.toFixed(1)}</tr>`)}<tr class="mine"><td><b>No to everybody</b><small>${pc(o.no.lead)} to lead yourself</small><td>–<td><b>${pc(o.no.win)}</b><td>${o.no.points.toFixed(1)}</tr></tbody></table>
+    <p class="fine">After one no, no other captain can pick you (rule T702). You can only lead your own alliance, if your turn comes.</p>`;
 }
 
 function matchList() {
@@ -209,6 +277,8 @@ function teamPage(t) {
   return html`<button class="backlink" data-do="back">${ICON.back} Back</button><h1>${t} ${x?.name || d.name || ''}</h1><p class="lead">${[d.location?.city, d.location?.country].filter(Boolean).join(', ')}${d.rookieYear ? `. First season ${d.rookieYear}.` : ''}${d.none && !x ? 'No data for this team.' : ''}</p>
     ${cur && card('This robot', html`<div class="tiles"><div><small>Points a match</small><b>${Math.round(cur.worth)}</b><small>± ${Math.round(cur.sd)}</small></div><div><small>Tips a match</small><b>${(Math.max(0, cur.hive) / 20).toFixed(1)}</b></div><div><small>World rank</small><b>${w ? w.place : '–'}</b><small>${w ? `of ${w.of}` : 'no match yet'}</small></div>${w?.region && html`<div><small>Rank in ${w.region}</small><b>${w.rplace}</b><small>of ${w.rof}</small></div>`}${x && html`<div><small>At this event</small><b>${nth(x.place)}</b><small>of ${S.E.teams.size}</small></div>`}</div><ul class="bars plainbars">${['Leave', 'Park in auto', 'Park at the end'].map((l, i) => html`<li><span>${l}</span><i style="width:${62 * cur.odds[i]}%"></i><b>${pc(cur.odds[i])}</b></li>`)}</ul>`)}
     ${h.length > 1 && card('Rating after each event', history(h, p => ev.get(p.code) || p.code), 'points a match')}
+    ${ours(t)}
+    ${x && card('What we saw', html`<p>HIVE TIPS in one practice match, alone on the field. 0 = broken.</p><div class="chips">${[0, 1, 2, 3, 4, 5, 6, 7, 8].map(k => html`<button data-do="eye" data-t="${t}" data-v="${k}" aria-pressed="${S.eyes[t]?.tips === k}">${k}</button>`)}</div><p class="fine">${S.eyes[t] ? `You saw this on ${date(S.eyes[t].at / 864e5)}. All forecasts on this phone use it. Tap it again to clear it.` : 'It changes every forecast on this phone. Later matches count more. Be honest: the best practice run is not the average match.'}</p>`, 'only on this phone')}
     ${card('Notes', html`<div class="chips">${TAGS.map(g => html`<button data-do="tag" data-t="${t}" data-v="${g}" aria-pressed="${n.tags.includes(g)}">${g}</button>`)}</div><textarea data-note="${t}" rows="3" placeholder="What the data cannot see" aria-label="Note for team ${t}">${n.text}</textarea>`, 'saved on this phone')}
     ${past.length ? card('Matches this season', html`<ul class="matches">${past.slice(0, 40).map(m => { const s = m.teams.find(q => q.teamNumber === t).alliance.toLowerCase(), o = s === 'red' ? 'blue' : 'red', a = m.scores[s].totalPoints, b = m.scores[o].totalPoints; return html`<li class="match past"><span class="no">${m.tournamentLevel === 'Quals' ? 'Q' + m.matchNum : 'P' + m.series}</span><span class="al ${s} won">${m.teams.filter(q => q.alliance.toLowerCase() === s).map(q => html`<b class="${q.teamNumber === t ? 'me' : ''}">${q.teamNumber}</b>`)}</span><span class="grow">${m.event.name}</span><span class="res"><b>${a}–${b}</b><small>${a > b ? 'won' : a < b ? 'lost' : 'tie'}</small></span></li>`; })}</ul>`) : ''}`;
 }
@@ -219,7 +289,8 @@ function about() {
   return html`<button class="backlink" data-do="back">${ICON.back} Back</button><h1>How good is it?</h1>
     ${card('Tested on matches it had never seen', html`<div class="tiles"><div><small>Waggle</small><b>${x(p.right)}</b><small>right</small></div><div><small>OPR</small><b>${x(p.opr.right)}</b><small>right</small></div><div><small>They disagree in</small><b>${p.disagree}</b><small>matches</small></div><div><small>Then Waggle is right in</small><b>${pc(p.won / p.disagree)}</b></div></div><p class="fine">All ${p.matches.toLocaleString('en')} matches in the world from ${date(day(p.from))} to ${date(day(S.season.d.made))}. Both used only what was known before each match. OPR is the number that most FTC sites show.</p>`)}
     ${card('Does 80% mean 80%?', html`${honesty(p.buckets)}<p class="fine">Left: how often the favourite won, in %. Bottom: what the app said. A dot on the dashed line is honest.</p>`)}
-    ${card('How it works', html`<ul class="dots"><li>Results come from FTCScout. LEAVE and PARK are known for each robot. The other points are split between the partners.</li><li>A strong robot counts about 1.4 times, its weak partner about 0.6 times. They share the same pollen. OPR does not know this.</li><li>The app plays the rest of the event 1,000 times. The picks of the captains follow 1,046 real picks of this season.</li><li>It cannot see a broken robot, a new gripper or a good driver. Write that in the notes.</li></ul>`)}
+    ${card('How it works', html`<ul class="dots"><li>Results come from FTCScout. LEAVE and PARK are known for each robot. The other points are split between the partners.</li><li>A strong robot counts about 1.5 times, its weak partner about 0.5 times. They share the same pollen. OPR does not know this.</li><li>The last three seasons give the first guess. Two partners that fit well together get a bonus.</li><li>The app plays the rest of the event 1,000 times. The picks of the captains follow 1,046 real picks of this season.</li><li>It cannot see a broken robot, a new gripper or a good driver. You can.</li></ul>`)}
+    ${card('What your eyes add', html`<p>Even a perfect rating of every robot would call only 81 to 84% right. The public data is nearly used up. The rest is in the gym.</p><ul class="dots"><li>Count the balls in Scout, or tap who did the work after each match. In a simulation of 279 events this makes 77% into 79% for the later quals. The points you lose with a wrong partner fall by half.</li><li>Sloppy sheets do harm. With random sheets the app got clearly worse. Count well or do not count.</li><li>Open a team and tap what you saw at practice or in the pit.</li><li>This stays on your phones. Send it to teammates with the link in the menu. Do not give the link to rivals.</li></ul>`, 'simulated, not measured yet')}
     <p class="fine">Data: FTCScout.org. Not made or approved by FIRST. Ratings include every event until ${date(S.season.d.upto)}.</p>`;
 }
 
@@ -229,15 +300,15 @@ function hello() {
 
 // ---------------------------------------------------------------- frame
 
-const TABS = { now: ['Now', now], rank: ['Rank', rank], picks: ['Picks', picks], matches: ['Matches', matchList], teams: ['Teams', teams] };
+const TABS = { now: ['Now', now], scout: ['Scout', scout], rank: ['Rank', rank], picks: ['Picks', picks], matches: ['Matches', matchList], teams: ['Teams', teams] };
 const route = () => location.hash.slice(2).split('/');
 
 function draw() {
-  if (!S.season) return; const [a, b] = route(), tab = TABS[a] ? a : 'now', typing = document.activeElement?.matches('textarea,input:not([type=range])'); if (typing && S.drawn === location.hash) return pill();
-  const body = a === 'about' ? about() : a === 'team' && +b ? teamPage(+b) : !S.team && !S.code ? hello() : S.E ? TABS[tab][1]() : S.error ? html`<div class="hello"><h1>Hm.</h1><p>${S.error.text}</p>${S.error.soft && html`<button data-do="refresh">Try again</button>`} <button data-do="menu">Choose a team or event</button></div>` : html`<div class="hello wait">${logo}<p>${S.slow ? 'FTCScout is slow right now. Still trying…' : 'Asking FTCScout…'}</p></div>`;
+  if (!S.season) return; const [a, b, c] = route(), tab = TABS[a] ? a : a === 'sheet' ? 'scout' : 'now', typing = document.activeElement?.matches('textarea,input:not([type=range])'); if (typing && S.drawn === location.hash) return pill();
+  const body = a === 'about' ? about() : a === 'team' && +b ? teamPage(+b) : a === 'match' && S.E ? matchPage(+b) : a === 'sheet' && S.E ? sheetPage(+b, +c) : !S.team && !S.code ? hello() : S.E ? TABS[tab][1]() : S.error ? html`<div class="hello"><h1>Hm.</h1><p>${S.error.text}</p>${S.error.soft && html`<button data-do="refresh">Try again</button>`} <button data-do="menu">Choose a team or event</button></div>` : html`<div class="hello wait">${logo}<p>${S.slow ? 'FTCScout is slow right now. Still trying…' : 'Asking FTCScout…'}</p></div>`;
   const y = scrollY, same = S.drawn === location.hash; $('#view').innerHTML = html`${body}`; S.drawn = location.hash; scrollTo(0, same ? y : 0);
   $('#event').innerHTML = html`<span>${S.E ? S.E.e.name : 'Waggle'}</span>${ICON.down}`; pill();
-  $('nav').hidden = !S.E; $('nav').innerHTML = html`${Object.entries(TABS).map(([k, [n]]) => html`<a href="#/${k}" ${k === tab && a !== 'team' && a !== 'about' ? html`aria-current="page"` : ''}>${ICON[k]}<span>${n}</span></a>`)}`;
+  $('nav').hidden = !S.E; $('nav').innerHTML = html`${Object.entries(TABS).map(([k, [n]]) => html`<a href="#/${k}" ${k === tab && a !== 'team' && a !== 'about' && a !== 'match' ? html`aria-current="page"` : ''}>${ICON[k]}<span>${n}</span></a>`)}`;
 }
 function pill() { const m = Math.round((Date.now() - S.asOf) / 6e4); $('#pill').textContent = S.at !== null && S.E ? `Replay ${S.E.played}/${S.E.total}` : S.status === 'load' ? '…' : S.status === 'off' ? S.asOf ? `Offline · ${clock(S.asOf)}` : 'Offline' : live() ? m < 1 ? 'Live' : `${m} min ago` : m < 60 ? 'Up to date' : `From ${clock(S.asOf)}`; $('#pill').className = S.at !== null ? 'replay' : S.status === 'off' ? 'off' : live() ? 'live' : ''; }
 let timer; function note(t) { const n = $('#note'); n.textContent = t; n.hidden = false; clearTimeout(timer); timer = setTimeout(() => { n.hidden = true; }, 3500); }
@@ -254,32 +325,54 @@ function menu(found) {
   const E = playable(S.me?.events || []), item = e => html`<li><button data-do="event" data-v="${e.code}" class="${S.E?.ev === e.code ? 'on' : ''}"><b>${e.name}</b><small>${date(day(e.start))} · ${LEVELS[e.type] || 'Event'}${e.location?.city ? ` · ${e.location.city}` : ''}</small></button></li>`;
   $('#menu').innerHTML = html`<header><h2>Teams and events</h2><button data-do="close" aria-label="Close" autofocus>✕</button></header><form data-do="find"><input name="q" placeholder="Team or event, name or number" aria-label="Find a team or an event" value="${found?.q || ''}"><button class="go">Find</button></form>
     ${found ? html`${found.near && (found.teams.length + found.events.length) ? html`<p class="fine">No exact hit for “${found.q}”. Close ones:</p>` : ''}<ul class="plain pick">${found.events.map(item)}${found.teams.map(t => html`<li><button data-do="open" data-v="${t.number}"><b>${t.number} ${t.name}</b><small>${t.location.city}, ${t.location.country}</small></button></li>`)}${!found.events.length && !found.teams.length ? html`<li>Nothing found.</li>` : ''}</ul>` : html`${E.length ? html`<h3>Events of ${S.team} ${S.me.name}</h3><ul class="plain pick">${E.map(item)}</ul>` : ''}
-    <ul class="plain pick"><li><button data-do="share">Share my notes<small>${Object.keys(S.notes).length} teams</small></button></li><li><button data-do="learn">Update all ratings<small>now from ${date(S.season.d.upto)}</small></button></li><li><button data-do="about">How good is it?</button></li><li><button data-do="change">Change my team<small>${S.team || ''}</small></button></li></ul>`}`;
+    <ul class="plain pick"><li><button data-do="share">Send what we saw to a teammate<small>sheets, notes and what we saw</small></button></li><li><button data-do="learn">Update all ratings<small>now from ${date(S.season.d.upto)}</small></button></li><li><button data-do="about">How good is it?</button></li><li><button data-do="change">Change my team<small>${S.team || ''}</small></button></li></ul>`}`;
   if (!$('#menu').open) $('#menu').showModal();
 }
 
 const DO = {
+  seat: v => { S.seat = S.seat === +v ? null : +v; set('seat', S.seat); draw(); }, allsheets: () => { S.allSheets = true; draw(); }, phase: v => { S.auto = !!v; draw(); },
+  tap: v => { write(s => { s.log = (s.log + (S.auto ? v : v.toUpperCase())).slice(0, 400); }); navigator.vibrate?.(12); }, untap: () => write(s => { s.log = s.log.slice(0, -1); }),
+  ask: (v, el) => { const k = el.dataset.k; write(s => { if (s[k] === +v) delete s[k]; else s[k] = +v; }); draw(); }, foul: (v, el) => { const k = el.dataset.k; write(s => { s[k] = Math.max(0, (s[k] || 0) + +v); }); draw(); },
+  wipe: () => { const { m, t } = S.sheet; if (!sheet({ id: m }, t) || !confirm(`Delete the sheet of ${t}?`)) return; delete S.sheets[S.E.ev][m][t]; set('sheets', S.sheets); S.phaseOf = null; draw(); },
   menu: () => menu(), close: () => $('#menu').close(), refresh: async () => { S.at = null; S.error = null; S.key = null; if (await refresh(false, true)) note(S.status === 'ok' ? 'Up to date.' : 'No answer from FTCScout. This is the saved copy.'); }, back: () => history_back(), about: () => { $('#menu').close(); location.hash = '#/about'; }, learn: () => { $('#menu').close(); note('Looking for new events…'); learn(true); },
   event: v => { $('#menu').close(); S.code = v; S.at = null; S.key = null; S.E = null; S.status = 'load'; address(); draw(); refresh(); }, open: v => { $('#menu').close(); location.hash = '#/team/' + v; },
   change: () => { $('#menu').close(); S.team = 0; S.code = null; S.E = null; S.me = null; S.at = null; S.key = null; set('team', 0); address(); draw(); }, mine: v => { S.mine = !!v; draw(); }, sort: v => { S.sort = v; draw(); },
   take: (v, el) => { const E = S.E, f = E.field, L = S.taken[E.ev] ||= [], gone = new Set(L.flat()), lead = E.rank.map(r => r.t).find(t => !gone.has(t)); L.push([lead, +el.dataset.t]); set('taken', S.taken); compute(); }, undo: () => { S.taken[S.E.ev].pop(); set('taken', S.taken); compute(); },
   tag: (v, el) => { const n = S.notes[el.dataset.t] ||= { tags: [], text: '' }; n.tags = n.tags.includes(v) ? n.tags.filter(x => x !== v) : [...n.tags, v]; keepNote(el.dataset.t); S.odds = null; draw(); },
-  share: async () => { const link = `${location.origin}${location.pathname}#/notes/${btoa(unescape(encodeURIComponent(JSON.stringify(S.notes)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`; try { if (navigator.share) await navigator.share({ title: 'Waggle notes', url: link }); else { await navigator.clipboard.writeText(link); note('Link copied. Send it to your team.'); } } catch { /* closed */ } },
+  work: (v, el) => { const { m, c } = el.dataset, w = (S.watch[S.E.ev] ||= {})[m] ||= {}; if (w[c] === +v) delete w[c]; else w[c] = +v; set('watch', S.watch); compute(); draw(); }, meets: () => { S.allMeets = true; draw(); },
+  eye: (v, el) => { const t = el.dataset.t; if (S.eyes[t]?.tips === +v) delete S.eyes[t]; else S.eyes[t] = { tips: +v, at: Date.now() }; set('eyes', S.eyes); compute(); draw(); },
+  share: async () => {
+    const ev = S.E?.ev, here = x => ev && x[ev] ? { [ev]: x[ev] } : {}, link = `${location.origin}${location.pathname}#/notes/${await pack({ notes: S.notes, watch: here(S.watch), eyes: S.eyes, sheets: here(S.sheets) })}`;
+    try { if (navigator.share) await navigator.share({ title: 'Waggle: what we saw', url: link }); else { await navigator.clipboard.writeText(link); note('Link copied. Send it to your team.'); } } catch { /* closed */ }
+  },
 };
 const address = () => window.history.replaceState(null, '', location.pathname + (S.code ? `?${S.team ? `team=${S.team}&` : ''}event=${S.code}` : '') + '#/now');      // reload and share keep the event
 const history_back = () => S.inside ? window.history.back() : location.hash = '#/now';
 const keepNote = t => { const n = S.notes[t]; n.at = Date.now(); if (!n.tags.length && !n.text.trim()) delete S.notes[t]; set('notes', S.notes); };
 
-function readNotes(code) {                                  // a link from a teammate: the newest note of each team wins
-  try { const x = JSON.parse(decodeURIComponent(escape(atob(code.replace(/-/g, '+').replace(/_/g, '/'))))); let k = 0; for (const [t, n] of Object.entries(x)) if (+t && Array.isArray(n.tags) && typeof n.text === 'string' && !(S.notes[t]?.at >= n.at)) { S.notes[t] = { tags: n.tags.filter(g => TAGS.includes(g)), text: n.text.slice(0, 500), at: +n.at || 0 }; k++; } set('notes', S.notes); note(`${k} notes added.`); } catch { note('This link is broken.'); }
-  window.history.replaceState(null, '', '#/teams');
+// What we saw, as text for a link. It is behind the #, so no server ever gets it. z = packed small.
+const b64 = u => { let s = ''; for (const x of u) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }, un64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const through = async (u, T) => new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(T)).arrayBuffer());
+async function pack(x) { const u = new TextEncoder().encode(JSON.stringify(x)); try { return 'z.' + b64(await through(u, new CompressionStream('deflate-raw'))); } catch { return b64(u); } }
+async function unpack(s) { return JSON.parse(new TextDecoder().decode(s.startsWith('z.') ? await through(un64(s.slice(2)), new DecompressionStream('deflate-raw')) : un64(s))); }
+
+async function readNotes(code) {                            // a link from a teammate: the newest of each thing wins
+  try {
+    const x = await unpack(code), { notes, watch = {}, eyes = {}, sheets = {} } = x.notes ? x : { notes: x }, ok = ev => /^\w{1,20}$/.test(ev) && ev !== '__proto__'; let k = 0;
+    for (const [t, n] of Object.entries(notes)) if (+t && Array.isArray(n.tags) && typeof n.text === 'string' && !(S.notes[t]?.at >= n.at)) { S.notes[t] = { tags: n.tags.filter(g => TAGS.includes(g)), text: n.text.slice(0, 500), at: +n.at || 0 }; k++; }
+    for (const [t, n] of Object.entries(eyes)) if (+t && Number.isInteger(n.tips) && n.tips >= 0 && n.tips <= 8 && n.at > (S.eyes[t]?.at || 0)) { S.eyes[t] = { tips: n.tips, at: +n.at }; k++; }
+    for (const [ev, L] of Object.entries(watch)) if (ok(ev)) for (const [id, w] of Object.entries(L)) for (const c of ['red', 'blue']) if (+id && SHARE.some(([v]) => v === w[c])) { const o = (S.watch[ev] ||= {})[+id] ||= {}; if (o[c] === undefined) { o[c] = w[c]; k++; } }      // our own judgement stays
+    for (const [ev, L] of Object.entries(sheets)) if (ok(ev)) for (const [id, M] of Object.entries(L)) for (const [t, x] of Object.entries(M)) { const s = +id && +t && clean(x); if (s && s.at > (S.sheets[ev]?.[id]?.[t]?.at || 0)) { ((S.sheets[ev] ||= {})[+id] ||= {})[+t] = s; k++; } }
+    for (const n of ['notes', 'watch', 'eyes', 'sheets']) set(n, S[n]); note(k ? `${k} new thing${k > 1 ? 's' : ''} from your teammate.` : 'Nothing new in this link.');
+  } catch { note('This link is broken.'); }
+  window.history.replaceState(null, '', location.pathname + location.search + '#/teams'); if (S.data && S.season) compute(); draw();
 }
 
 addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b && b.tagName !== 'FORM' && b.tagName !== 'INPUT') DO[b.dataset.do]?.(b.dataset.v, b); });
-addEventListener('submit', async e => { e.preventDefault(); const f = e.target, d = new FormData(f); if (f.dataset.do === 'try') { S.what = [0, 1, 2, 3].map(i => +d.get('t' + i)); document.activeElement.blur(); draw(); } else if (f.dataset.do === 'team') { S.team = +d.get('team') || 0; set('team', S.team); S.error = null; S.status = 'load'; document.activeElement.blur(); address(); draw(); refresh(); } else { const q = String(d.get('q')).trim(); if (/^\d+$/.test(q)) return DO.open(q); if (q) try { const { data } = await answer('find' + q.toLowerCase(), Q.find(q), 3600); menu(sift(data, q)); } catch { note('No internet.'); } } });
+addEventListener('submit', async e => { e.preventDefault(); const f = e.target, d = new FormData(f); if (f.dataset.do === 'paste') { const x = String(d.get('link')).match(/#\/notes\/([\w.-]+)/); document.activeElement.blur(); if (x) readNotes(x[1]); else note('This is not a Waggle link.'); } else if (f.dataset.do === 'try') { S.what = [0, 1, 2, 3].map(i => +d.get('t' + i)); document.activeElement.blur(); draw(); } else if (f.dataset.do === 'team') { S.team = +d.get('team') || 0; set('team', S.team); S.error = null; S.status = 'load'; document.activeElement.blur(); address(); draw(); refresh(); } else { const q = String(d.get('q')).trim(); if (/^\d+$/.test(q)) return DO.open(q); if (q) try { const { data } = await answer('find' + q.toLowerCase(), Q.find(q), 3600); menu(sift(data, q)); } catch { note('No internet.'); } } });
 addEventListener('input', e => { const t = e.target.dataset.note; if (t) { (S.notes[t] ||= { tags: [], text: '' }).text = e.target.value; keepNote(t); } else if (e.target.dataset.do === 'at') e.target.nextElementSibling.textContent = `${e.target.value} of ${S.E.total}`; });
 addEventListener('change', e => { if (e.target.dataset.do !== 'at') return; const v = +e.target.value; S.at = v >= S.E.total ? null : v; compute(); $('[data-do=at]')?.focus({ preventScroll: true }); });
-addEventListener('hashchange', () => { S.inside = true; const [a, b] = route(); if (a === 'notes') readNotes(b); draw(); });
+addEventListener('hashchange', () => { S.inside = true; const [a, b] = route(); if (a === 'notes') return readNotes(b); if (a !== 'sheet' && S.data && S.E) compute(); draw(); if (a === 'sheet') navigator.wakeLock?.request('screen').catch(() => {}); });
 $('#menu').addEventListener('click', e => { if (e.target.id === 'menu' && e.clientY < e.target.getBoundingClientRect().top) e.target.close(); });
 addEventListener('online', () => refresh()); addEventListener('offline', () => { S.status = 'off'; pill(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
@@ -287,7 +380,7 @@ setInterval(() => { if (document.hidden) return; if (live()) refresh(); else pil
 
 (async () => {
   tips(); draw(); const [file, own] = await Promise.all([fetch('data/season.json').then(r => r.json()), recall('season')]);
-  S.season = new Season(own && own.data.season === SEASON && own.data.upto > file.upto ? own.data : file); if (route()[0] === 'notes') readNotes(route()[1]);
+  S.season = new Season(own && own.data.season === SEASON && own.data.v === file.v && own.data.upto > file.upto ? own.data : file); if (route()[0] === 'notes') readNotes(route()[1]);
   draw(); await refresh(true); await refresh(); learn();
   if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

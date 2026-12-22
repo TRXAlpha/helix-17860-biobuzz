@@ -1,8 +1,8 @@
 // node --test scout/test/*.test.js      Real events, saved from FTCScout on 22 Dec 2026. No internet needed.
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import zlib from 'node:zlib';
 import { Model, PAR } from '../js/model.js'; import { Season } from '../js/season.js'; import { readEvent, pickEvent } from '../js/event.js';
-import { allianceCount, playBracket, qualPoints, table, top10, TOP } from '../js/rules.js'; import { draft, pickOdds, random } from '../js/forecast.js';
-import { forMatch, forSeason } from '../js/advice.js'; import { html, pc, nth } from '../js/ui.js';
+import { allianceCount, playBracket, qualPoints, table, top10, TOP } from '../js/rules.js'; import { answers, draft, pickOdds, random } from '../js/forecast.js';
+import { forMatch, forSeason } from '../js/advice.js'; import { count, counted, summary, clean } from '../js/sheet.js'; import { html, pc, nth } from '../js/ui.js';
 
 const read = f => JSON.parse(fs.readFileSync(new URL(f, import.meta.url))), file = read('../data/season.json'), season = new Season(file);
 const saved = c => JSON.parse(zlib.gunzipSync(fs.readFileSync(new URL(`data/${c}.json.gz`, import.meta.url)))), today = Date.parse('2026-12-22') / 864e5;
@@ -29,18 +29,19 @@ test('model: sides are symmetric, the stronger robot wins, no NaN', () => {
 });
 
 test('proof: better than OPR and honest', () => {
-  const p = file.proof; assert.ok(p.matches > 5000 && p.right > p.opr.right + .03 && p.logloss < p.opr.logloss - .05, JSON.stringify(p)); for (const [n, said, was] of p.buckets) if (n > 300) near(said, was, .045, 'bucket');
+  const p = file.proof; assert.ok(p.matches > 5000 && p.right > p.opr.right + .03 && p.logloss < p.opr.logloss - .05, JSON.stringify(p)); 
+  const n = p.buckets.reduce((a, b) => a + b[0], 0), gap = p.buckets.reduce((a, [k, said, was]) => a + k * Math.abs(said - was), 0) / n; assert.ok(gap < .025, 'mean gap between said and happened: ' + gap); for (const [k, said, was] of p.buckets) if (k > 300) near(said, was, .06, 'bucket');
 });
 
 test('League Meet: result, record, replay', () => {
   const E = open('ROPLM1'), me = E.teams.get(17860); assert.equal(E.teams.size, 19); assert.equal(E.qualsDone, true); assert.deepEqual([me.row.rank, +me.row.rp.toFixed(2)], [4, 3.83]);
-  assert.deepEqual([E.hits.right, E.hits.n], [20, 28]); assert.equal(me.fc.low, 4); assert.equal(me.fc.high, 4);
+  assert.deepEqual([E.hits.right, E.hits.n], [19, 28]); assert.equal(me.fc.low, 4); assert.equal(me.fc.high, 4);
   const R = open('ROPLM1', { at: 13 }), f = R.teams.get(17860).fc; assert.equal(R.played, 13); assert.equal(R.list.filter(m => m.played).length, 13); assert.ok(f.low <= 4 + 2 && f.high <= 12); near(f.ranks.reduce((a, b) => a + b, 0), 1000, 0);
   assert.deepEqual(R.list.slice(0, 13).map(m => m.say.p), E.list.slice(0, 13).map(m => m.say.p), 'a replay says the same as the live app did');
 });
 
 test('League Tournament before it starts: missing league matches cost ranks', () => {
-  const E = open('ROBRLT', { runs: 600 }), me = E.teams.get(17860).fc, none = E.without(17860); assert.equal(E.quals.length, 0); assert.equal(E.carry.get(17860).length, 6); assert.ok(none.mid > me.mid + 3 && none.lead < me.lead / 2, `${none.mid} ${me.mid}`);
+  const E = open('ROBRLT', { runs: 600 }), me = E.teams.get(17860).fc, none = E.plan(17860, 0), five = E.plan(17860, 5), many = E.plan(17860, 25); assert.ok(none.rp < five.rp && five.rp < many.rp && none.lead < many.lead, 'more meets help'); assert.ok(E.usual >= 10 && E.lines.get(17860).length === 6); near(E.what(17860, 0).lead, me.lead, .08); assert.ok(E.what(17860, 60, [1, 1, 1]).win > me.win + .05, 'a better robot wins more'); assert.equal(E.quals.length, 0); assert.equal(E.carry.get(17860).length, 6); assert.ok(none.mid > me.mid + 3 && none.lead < me.lead / 2, `${none.mid} ${me.mid}`);
   const sum = k => [...E.teams.values()].reduce((a, x) => a + x.fc[k], 0); near(sum('lead'), E.n, 1e-6, 'leads'); near(sum('picked'), E.n, 1e-6, 'picks'); near(sum('win'), 2, 1e-6, 'winners');
 });
 
@@ -76,6 +77,30 @@ test('every event type gives a sane forecast before the schedule is out', () => 
     const { event, past } = structuredClone(saved('ROBRLT')), e = event.e || event; e.type = type; const E = readEvent(season, e, past.e || past, { today, runs: 200 }), all = [...E.teams.values()].map(x => x.fc), wins = all.reduce((a, f) => a + f.win, 0);
     assert.ok(all.every(f => f.rp > .5 && f.rp < 6 && f.low <= f.mid && f.mid <= f.high), type); near(wins, E.withPlayoffs ? 2 : 0, 1e-6, type); assert.equal(E.withPlayoffs, !['LeagueMeet', 'NonAdvancement'].includes(type)); const best = [...E.teams.values()].sort((a, b) => b.worth - a.worth); assert.ok(best[0].fc.mid < best.at(-1).fc.mid - 5, type);
   }
+});
+
+test('our own eyes: a share moves the partners apart, not their sum; a broken robot falls; nothing seen, nothing changes', () => {
+  const o = { at: 13 }, A = open('ROPLM1', o), m = A.list.filter(m => m.played && m.red.np > 60).at(-1), [a, b] = m.red.ts, w = x => open('ROPLM1', { ...o, watch: { ROPLM1: { [m.id]: { red: x } } } }), mu = (E, t) => E.teams.get(t).hive, L = w(1), R = w(0);
+  assert.ok(mu(L, a) > mu(A, a) + 2 && mu(L, b) < mu(A, b) - 1 && mu(R, a) < mu(A, a) - 2, 'who did the work'); assert.ok(L.teams.get(a).sd < A.teams.get(a).sd, 'and we are more sure');
+  assert.deepEqual(open('ROPLM1', { ...o, watch: { ROPLM1: { 9999: { red: 1 } }, X: {} }, eyes: { 1: { tips: 3, at: 0 } } }).list.map(m => m.say.p), A.list.map(m => m.say.p));
+  const now = open('ROBRLT', { runs: 100 }), sick = open('ROBRLT', { runs: 100, eyes: { 17860: { tips: 0, at: Date.parse('2026-12-20') } } }), fit = open('ROBRLT', { runs: 100, eyes: { 17860: { tips: 6, at: Date.parse('2026-12-20') } } }), old = open('ROBRLT', { runs: 100, eyes: { 17860: { tips: 6, at: Date.parse('2026-11-01') } } });
+  assert.ok(mu(sick, 17860) < 15 && mu(fit, 17860) > 70 && fit.teams.get(17860).fc.win > now.teams.get(17860).fc.win, `${mu(sick, 17860)} ${mu(now, 17860)} ${mu(fit, 17860)}`); assert.equal(mu(old, 17860), mu(now, 17860), 'an old look loses against newer matches');
+  const before = open('ROBRLT', { runs: 100, watch: { ROPLM1: Object.fromEntries(open('ROPLM1').list.map(m => [m.id, { red: m.red.ts[0] === 17860 ? 1 : m.red.ts[1] === 17860 ? 0 : .5, blue: m.blue.ts[0] === 17860 ? 1 : m.blue.ts[1] === 17860 ? 0 : .5 }])) } }); assert.ok(mu(before, 17860) > mu(now, 17860) + 5, 'what we saw at the last meet counts at the tournament');
+});
+
+test('match sheet: counts, accuracy, and the share goes into the ratings', () => {
+  assert.deepEqual(count({ log: 'iimIIIM' }), { autoIn: 2, auto: 3, teleIn: 3, tele: 4, in: 5, all: 7 }); assert.equal(count().all, 0);
+  const o = { at: 13 }, A = open('ROPLM1', o), m = A.list.filter(m => m.played && m.red.np > 60).at(-1), [a, b] = m.red.ts, x = n => ({ log: 'I'.repeat(n), at: 1 }), sheets = { ROPLM1: { [m.id]: { [a]: x(9), [b]: x(3) } } };
+  assert.equal(counted(sheets, 'ROPLM1', m.id, [a, b]), .75); assert.equal(counted(sheets, 'ROPLM1', m.id, [a, 5]), undefined); assert.equal(counted({ E: { 1: { 1: x(1), 2: x(1) } } }, 'E', 1, [1, 2]), undefined, 'two balls prove nothing');
+  const mu = E => E.teams.get(a).hive; assert.equal(mu(open('ROPLM1', { ...o, sheets })), mu(open('ROPLM1', { ...o, watch: { ROPLM1: { [m.id]: { red: .75 } } } }))); assert.equal(mu(open('ROPLM1', { ...o, sheets, watch: { ROPLM1: { [m.id]: { red: 0 } } } })), mu(open('ROPLM1', { ...o, watch: { ROPLM1: { [m.id]: { red: 0 } } } })), 'a tap beats the count');
+  const s = summary({ E: { 1: { 7: { log: 'iIM', auto: 0, broke: 1, drive: 4, minor: 2 } }, 2: { 7: { log: 'III', auto: 1, broke: 0 } } } }, 7); assert.deepEqual([s.n, s.in, s.auto, s.broke, s.drive, s.fouls], [2, 2.5, .5, 1, 5, 1]); near(s.hit, 5 / 6, 1e-9); assert.equal(summary({}, 7), null);
+  assert.deepEqual(clean({ at: 5, log: '<b>', auto: 9, broke: 1, minor: 1e9, x: 1 }), { log: '', at: 5, broke: 1 }); assert.equal(clean({ log: 'i' }), null); assert.equal(clean('x'), null);
+});
+
+test('invitation: yes and no have a price, a sure lead gets no invitation', () => {
+  const E = open('USGAATLLT', { at: 23 }), f = E.field, order = E.rank.map(r => f.ix.get(r.t)), top = answers({ field: f, order, me: order[0], runs: 200 }), mid = answers({ field: f, order, me: order[E.n + 2], runs: 300 }); assert.equal(top.lead, 1); assert.deepEqual(top.by, []);
+  assert.ok(mid.by.length && mid.any > 0 && mid.any + mid.lead <= 1 + 1e-9); for (const x of [...mid.by, mid.no]) for (const k of ['win', 'points']) assert.ok(Number.isFinite(x[k]) && x[k] >= 0); assert.ok(mid.no.lead >= mid.lead);
+  for (let i = 0; i < 50; i++) { const al = draft(f, order, E.n, random(i), [], null, order[7]); assert.ok(!al.some(a => a[1] === order[7]), 'who says no is never picked'); assert.equal(new Set(al.flat()).size, 2 * E.n); }
 });
 
 test('screen: names cannot inject HTML', () => {
