@@ -1,0 +1,1 @@
+{ "name": "waggle", "private": true, "type": "module", "engines": { "node": ">=20" }, "scripts": { "test": "node --test test/*.test.js", "season": "node tools/build.mjs" } }
