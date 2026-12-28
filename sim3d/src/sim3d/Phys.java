@@ -114,6 +114,7 @@ public class Phys {
         for (Box q : hiveBoxes) if (q.look.startsWith("cell")) q.e = eCell;
     }
     Box belly, turretBox;
+    static final double AXLE_R = 0.004;                             // 8 mm hex
     static final double LEG_X = 0.615, LEG_Y = 0.480, TOP_X = 0.27, TOP_Z = 1.10;    // figure 9-8 / 9-10; TOP_X is read off the drawing
     /** A box in the frame of FLOWER i, turned by a. Collides only: the page draws the FLOWER itself. */
     private void inFlower(int i, String name, double x, double y, double z, double sx, double sy, double sz, double a) {
@@ -359,6 +360,13 @@ public class Phys {
             if (b.noRobot <= 0 && b.z < 0.55 && ax * ax + ay * ay < 0.25) {
                 double lx = ax * cr + ay * sr, ly = -ax * sr + ay * cr;
                 for (Box q : robotBoxes) if (ballBox(q, lx, ly, b.z, b.r)) add(b, null, 2, hit[0] * cr - hit[1] * sr, hit[0] * sr + hit[1] * cr, hit[2], hit[3], q.mu, eHard * 0.8);
+                // the steel axle of the roller: the elastics give way, the axle does not. A NECTAR (91 mm) is taller than the axle (85 mm) and stops here
+                if ((b.color == YELLOW || P.TAKES_NECTAR <= 0) && Math.abs(ly) < P.TRACK / 2 - 0.05) {
+                    double ex = lx - P.ROLLER_X, ez = b.z - P.ROLLER_Z, e = Math.sqrt(ex * ex + ez * ez), pen = b.r + AXLE_R - e;
+                    double gap = P.ROLLER_Z - AXLE_R - 2 * b.r, reach = gap < 0 ? Math.sqrt(Math.max(0, (b.r + AXLE_R) * (b.r + AXLE_R) - (P.ROLLER_Z - b.r) * (P.ROLLER_Z - b.r))) : 0;
+                    if (gap < 0 && b.z < b.r + 0.02 && ex > -0.06) { if (ex < reach) add(b, null, 2, cr, sr, 0, reach - ex, 0.2, eHard * 0.8); }   // on the floor and too tall: pushed straight ahead (floor + axle would wedge it)
+                    else if (pen > 0 && e > 1e-6) add(b, null, 2, ex / e * cr, ex / e * sr, ez / e, pen, 0.2, eHard * 0.8);
+                }
             }
             for (int k = i + 1; k < n; k++) {
                 Ball o = balls.get(k); if (o.state != FREE) continue;

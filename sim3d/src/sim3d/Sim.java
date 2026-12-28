@@ -256,7 +256,7 @@ public class Sim {
     static void human() {
         if (phase == TELEOP && left() < 60) unlocked = 8;
         int c = blue ? Phys.BLUE : Phys.RED; hpWait -= Phys.DT;
-        if (unlocked <= 0 || !humanAuto || hpWait > 0) return;
+        if (unlocked <= 0 || !humanAuto || hpWait > 0 || P.TAKES_NECTAR <= 0) return;    // no use for NECTAR: it would only fill the PARK zone. Key N still puts one in
         nectar();
     }
     public static boolean nectar() {

@@ -60,6 +60,20 @@ public class Check {
         p = fresh(); p.placeRobot(0, 0, 0); p.vbat = 12; p.pwrL = p.pwrR = 1; run(p, 2); ok("full speed into the A-frame: stops there (x of the front, m)", p.rx + P.LENGTH - P.REAR, 0.590, 0.610, "base bar at 0.602");
         p = fresh(); for (int k = -1; k <= 1; k += 2) lone(p, false).at(-1.79, 1.2 + k * 0.19, Phys.POLLEN_R); p.placeRobot(-1.0, 1.2, Math.PI); p.vbat = 12; p.pwrL = p.pwrR = 0.3; run(p, 3);
         ok("2 balls between the robot and the wall: gap left (mm)", (p.rx - (P.LENGTH - P.REAR) + Phys.HALF) * 1000, 62, 73, "ball = 71 mm, gives a little");
+        // ---- NECTAR does not fit: it stops at the axle at every speed, and Circle + back frees it ----
+        double tn = P.TAKES_NECTAR; P.TAKES_NECTAR = 0; int taken = 0, under = 0, stuck = 0, all = 0;
+        for (double sp = 0.4; sp < 1.7; sp += 0.4) for (double off = 0; off < 0.13; off += 0.06) {
+            Sim.init(); P.TAKES_NECTAR = 0; for (Phys.Ball q : Sim.ph.balls) q.state = Phys.WAITING; Sim.mag.clear(); Phys.Ball q = Sim.ph.balls.get(40); q.at(-0.4, 1.2 + off, q.r); Sim.ph.placeRobot(-1.3, 1.2, 0); World.newOpMode(); all++;
+            for (int i = 0; i < 9000; i++) { double v = Sim.ph.vxAxle(), u = i > 5700 && i < 7200 ? -0.4 : Sim.ph.rx > 0.45 || i > 4500 ? 0 : Phys.clamp((sp - v) * 2 + sp / 2.3, 1); World.m("stagiu").power = i < 5000 ? 1 : i < 5700 ? -1 : 0; World.m("stanga").power = -u; World.m("dreapta").power = u; Sim.powerStep(); Sim.rollerStep(); Sim.ph.step(); World.t += 0.001;
+                double ax = (q.x - Sim.ph.rx) * Math.cos(Sim.ph.rh) + (q.y - Sim.ph.ry) * Math.sin(Sim.ph.rh) - P.ROLLER_X; if (i == 4900 && ax < 0) under++; if (i == 8900 && ax < 0.3) stuck++; }
+            if (q.state == Phys.HELD) taken++;
+        }
+        ok("NECTAR taken by the intake (of " + all + " tries)", taken, 0, 0, "team: it cannot"); ok("... slipped under the axle", under, 0, 0, "91 mm ball, 81 mm gap"); ok("... still stuck after Circle + back", stuck, 0, 0, "the driver can get rid of it"); P.TAKES_NECTAR = tn;
+        // ---- the balls at the walls: how the match starts ----
+        double[][] go = {{-0.85, 0.91, Math.PI}, {-1.60, -0.85, -Math.PI / 2}}; int[] got = new int[2];
+        for (int k = 0; k < 2; k++) { Sim.init(); for (Sim.Held q : Sim.mag) q.b.state = Phys.WAITING; Sim.mag.clear(); Sim.ph.placeRobot(go[k][0], go[k][1], go[k][2]); World.newOpMode(); World.m("stagiu").power = 1;
+            for (int i = 0; i < 4000; i++) { World.m("stanga").power = -0.45; World.m("dreapta").power = 0.45; Sim.powerStep(); Sim.rollerStep(); Sim.ph.step(); World.t += 0.001; } got[k] = Sim.mag.size(); }
+        ok("LOADING ZONE: POLLEN taken in one push", got[0], 4, 4, "a full load"); ok("GARDEN: POLLEN taken in one push", got[1], 1, 4, "the corner ball is hard");
         // ---- the real robot's shot table: does the sim find the angle again? ----
         Sim.init(); double k0 = 0.0052; StringBuilder tb = new StringBuilder("# robot\n"); for (int d = 100; d <= 200; d += 25) tb.append(d).append(',').append(Math.round(Sim.speedFor(d, 66) / k0 * (1 + 0.004 * (d % 50 == 0 ? 1 : -1)))).append('\n');
         com.qualcomm.robotcore.util.ReadWriteFile.writeFile(Sim.table(), tb.toString()); Sim.solveShot(); ok("shot_table.csv of a 66 deg robot: angle found (deg)", Sim.shotAngle, 63, 69, "table with 0.4 % errors"); ok("... speed per tick/s (mm/s)", Sim.shotK * 1000, 5.1, 5.3, "5.2");

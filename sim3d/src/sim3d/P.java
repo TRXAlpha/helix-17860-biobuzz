@@ -11,7 +11,7 @@ public class P {
     public static double TURRET_GAIN = 2.5, TURRET_TAU = 0.02, TURRET_DELAY = 0.033, TURRET_FRIC = 0.10, TURRET_STATIC = 0.19, POT_NOISE = 0.002, PIVOT_FWD = 0.07, TURRET_SLIP = 0;
     public static double FLY_VPV = 183, FLY_FRIC_V = 0.4, FLY_TAU = 0.6, FLY_NOISE = 6, FLY_DIP = 0.06, FLY_DIP_NECTAR = 0.10;
     public static double FEED_S = 0.30, ROLLER_X = 0.285, ROLLER_Z = 0.085, ROLLER_R = 0.052, ROLLER_W = 0.27, ROLLER_V = 1.6, ROLLER_K = 100, ROLLER_MU = 2.2,
-            CAPACITY = 4, TAKES_NECTAR = 1, FLOWER_INTAKE = 0;
+            CAPACITY = 4, TAKES_NECTAR = 0, FLOWER_INTAKE = 0;
     public static double VOC = 12.8, RBAT = 0.06, CAM_PITCH = 25, CAM_FWD = 0.03, CAM_H = 0.30, CAM_FPS = 40, MIN_TAG_PX = 10, LOOP_MS = 18, PAD_DELAY_MS = 25;
     public static double POLLEN_KG = 0.0249, NECTAR_KG = 0.0413, BOUNCE_TILE_CM = 16, BOUNCE_HARD_CM = 25, BOUNCE_CELL_CM = 14, ROLL_M = 1.5, DRAG_CD = 0.5, LIFT_CL = 0.12;
 

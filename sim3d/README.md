@@ -35,7 +35,8 @@ All numbers are in `robot.properties`. Each one says where it comes from: `[CODE
 - HIVES: a real seesaw. Nobody counts balls. It tips when they weigh enough: 8 POLLEN, or 3 NECTAR + 3 POLLEN, as on the field.
 - Robot: motor curves, wheel grip and slip, weight shift, walls, the leaning frame legs, a ball that jams the robot.
 - Turret (stiction, dead time, hard stops), flywheel dip per ball, battery sag, the REV pot curve, Pinpoint, Limelight (range, angle, blur, delay, tags hidden behind the frame), hub loop time, controller delay.
-- Match clock, score, human player NECTAR, PARK.
+- Match clock, score, PARK. The Helix robot cannot take NECTAR, so the human player adds one only when you press `N`.
+- A NECTAR does not fit under the roller. It can block the mouth. Press Circle and drive back.
 
 ## What is NOT simulated
 - Other robots. Penalties. Defense.
