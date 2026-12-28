@@ -1,0 +1,1 @@
+package com.acmerobotics.dashboard; public class FtcDashboard { static final FtcDashboard I = new FtcDashboard(); public static FtcDashboard getInstance() { return I; } public org.firstinspires.ftc.robotcore.external.Telemetry getTelemetry() { return sim.World.tele; } public void startCameraStream(Object source, double fps) { } public void stopCameraStream() { } }

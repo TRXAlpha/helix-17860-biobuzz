@@ -1,0 +1,6 @@
+out/
+out-test/
+out-logs/
+runs.csv
+settings/*
+!settings/README.txt
