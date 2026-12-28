@@ -12,10 +12,12 @@ import com.qualcomm.robotcore.hardware.AnalogInput;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.ReadWriteFile;
 
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
+import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.Calib;
 import org.firstinspires.ftc.teamcode.CellVision;
 import org.firstinspires.ftc.teamcode.Flywheel;
@@ -23,13 +25,13 @@ import org.firstinspires.ftc.teamcode.MatchLog;
 import org.firstinspires.ftc.teamcode.Power;
 import org.firstinspires.ftc.teamcode.ShotTable;
 
-import java.util.List;
-
 /*
  * TELEOP LITE: same buttons as TELEOP SAFE, one file for both alliances (TeleopLiteRed / TeleopLiteBlue).
  *
  * HOW IT AIMS (one path, read top to bottom in loop()):
- *   STEP 1  Camera frame -> CELL center as a FIELD point. Uses the pose from when the picture was taken.
+ *   STEP 1  Camera frame -> center of the RAISED CELL as a FIELD point. Uses the pose from when the picture was taken.
+ *           The lowered CELL's tags are seen too, but upside down (CellVision.raised). The practice HIVE needs its tag
+ *           stickers as in the manual: from the open side the IDs must go UP from left to right.
  *   STEP 2  Every loop: turret angle to that point from the odometry pose. The camera only corrects the point.
  *           No odometry? The pose freezes, the camera keeps moving the point -> it aims on the camera alone.
  *   STEP 3  Feedforward: the turret turns against the robot's turn AND its forward motion. This is what
@@ -49,9 +51,10 @@ import java.util.List;
  *
  * DRIVER (PS5):
  *   Left stick Y + right stick X  drive        L1 hold   intake         Circle hold  unjam
- *   R2 hold       shoot when ready             Triangle  auto-fire      Square       flywheel on/off
+ *   R2 hold       shoot when ready (*)         Triangle  auto-fire      Square       flywheel on/off
  *   Touchpad      AIM <-> FIXED                D-pad     fixed spot     Share        forget the CELL
  *   L2 hold       dead man: stagiu forward     R1        freeze turret
+ *   (*) R2 waits if there is no CELL, or if the tags are gone where they must be seen (HIVE tipped). L2 + L1 shoots anyway.
  */
 @Config
 public abstract class TeleopLite extends OpMode {
@@ -64,7 +67,8 @@ public abstract class TeleopLite extends OpMode {
                                                                       // (only while it barely moves: no wind-up)
     public static double DEADBAND_DEG = 0.75, MAX_POWER = 1;
     // NO WIGGLE: on target (inside DEADBAND) AND slow (under HOLD_MAX_VEL) the turret HOLDS: no push until the
-    // error passes HOLD_DEG (3 loops). Passing the target at speed is NOT on target: the brake (kD) stays on.
+    // error passes HOLD_DEG (3 loops; at once if it moves and is over 2 x HOLD_DEG: one noisy reading must not end the hold).
+    // Passing the target at speed is NOT on target: the brake (kD) stays on.
     // (log 15:41: it held at 250 deg/s, coasted 14 deg past, pushed back, held again = the shake)
     // Target still: kS grows with the error up to KS_FULL_DEG (a 1 deg error gets a small push, not a full kick).
     public static double HOLD_DEG = 1.5, HOLD_MAX_RATE = 5, HOLD_MAX_VEL = 60, KS_FULL_DEG = 2;
@@ -88,22 +92,39 @@ public abstract class TeleopLite extends OpMode {
     public static int PIPELINE = 2;
     public static double LOST_MS = 300, SCAN_DEG_S = 60;
     public static double SEARCH_MS = 3000;         // aimed at the point, robot still, but no tags this long: sweep (R2 held = no sweep)
+    // GONE: the camera works, the turret is on the point, the robot is slow, and at this distance we DID see tags before,
+    // but now there are none for GONE_MS = the HIVE tipped or the point is wrong. R2 does not shoot (L2 still does), the
+    // turret searches: first SEARCH_DEG to each side of the point, then the whole range. Driving ends the search: back to the point.
+    public static double GONE_MS = 1000, SEARCH_DEG = 35, SLOW_MM_S = 400, CAM_DEAD_MS = 1000;
     // TRIM: how far the turret really points from its pot angle (gear slipped, FRONT set by eye). Learned while driving:
     // the CELL stands still, so when the robot moves TRIM_MOVE_MM the CELL must move the opposite way in the camera.
     // The angle between the two = the error. Standing still it changes nothing; while driving it is most of the aim.
     public static boolean LEARN_TRIM = true;
     public static double TRIM_MOVE_MM = 400, TRIM_GAIN = 0.02, TRIM_MAX_DEG = 45;
-    private static double trim, trimCal;           // kept between OpModes; a new calibration starts again from 0
+    private static double trim, trimCal;           // kept between OpModes and in turret_trim.txt; a new calibration starts again from 0
+    private static boolean trimKnown;              // learned enough (or read from the file): the fixed spots use it too
+    private static final String TRIM_FILE = "turret_trim.txt";
     // The CELL does not move on the field: its point = MEDIAN of the last CELL_FRAMES frames (bad frames drop out,
-    // up to 2 of 5). The same tag cluster is kept while any of its tags is seen (no jumping to the other CELL).
-    public static int CELL_FRAMES = 5;
+    // up to 2 of 5). Only the RAISED CELL counts (CellVision.raised). It changes when the HIVE tips: OTHER_FRAMES frames
+    // in a row must show the other CELL up before the aim goes there.
+    public static int CELL_FRAMES = 5, OTHER_FRAMES = 3;
+    // OTHER SIDE: the HIVE is rigid, so one CELL + the direction of its tag row (ROW_FRAMES frames) also give the other CELL.
+    // Past the middle of the HIVE by SIDE_MM: aim at the CELL on OUR side at once, the only one that can be open to us.
+    public static double SIDE_MM = 250;
+    public static int ROW_FRAMES = 20;
     // ODOMETRY FROZEN: pose did not change while the drive pushed for ODO_FROZEN_MS -> warn (fix the Pinpoint wiring).
     public static double ODO_FROZEN_MS = 400;
     // PINPOINT BAD READS (logs: X, Y or heading 0 or garbage for one loop) = the big jumps. Faster than the robot can go
     // = bad: the pose moves on with the last speeds. 3 in a row = real (but no fake speed from it).
     public static double MAX_ROBOT_MM_S = 3000, MAX_ROBOT_DEG_S = 700;
     public static double PIVOT_FWD_MM = 70;        // turret pivot ahead of the Pinpoint's tracking point (logs: 58-102). MEASURE.
-    public static double FAST_DEG_S = 90;          // turret/robot turning faster: frame timing errors are too big
+    // The CAMERA turning over the field faster than this: frame timing errors are too big, the frame does not move the point.
+    // Camera = turret + robot turn: while tracking the two cancel, so a turning robot still gets good frames (FAST_PART:
+    // a part of each still counts, the two are not measured at exactly the same time).
+    public static double FAST_DEG_S = 90, FAST_PART = 0.25;
+    // One frame is not a lock. A frame with 2+ tags counts 4, with 1 tag 1. Under LOCK_SUM: no shot, and if the tags are
+    // lost again the point is thrown away (it was the start of "staring at nothing").
+    public static int LOCK_SUM = 12;
     // ---- shooting ----
     public static double AIM_TOL_DEG = 3, AIM_SETTLE_MS = 100, SPEED_DEADBAND = 10;
     public static int FIRE_MIN_TAGS = 2;
@@ -130,7 +151,7 @@ public abstract class TeleopLite extends OpMode {
     private boolean odoFault, odoFrozen, odoFirst = true;
     private int odoBad;
     private double odoStillSince = -1, lastDrive;
-    private int cellBase = -1, nPts;
+    private int cellBase = -1, nPts, otherN, lockSum;
     private final double[] ptX = new double[9], ptY = new double[9];
     // turret (deg, + = left, 0 = front)
     private double potV, goodV, sinceGood, deg, lastDeg, turretVel, target, rate, minDeg, maxDeg, scanDir = 1, iSum;
@@ -140,10 +161,12 @@ public abstract class TeleopLite extends OpMode {
     private double stuckDeg, stuckSince = -1, restUntil, lastScreen, pushStartV;
     private String turretOff = "";                          // not empty = turret OFF until Share, and why
     // CELL
-    private boolean haveAim, searching;
-    private double stareSince, refT = -1e9, refX, refY, refQx, refQy;
-    private int refBase = -1, trimN;
-    private double fx, fy, aimDist, lastSeen = -1e9, lastStale = 1e9;
+    private boolean haveAim, searching, fromLowered;
+    private double stareSince, goneSince, scanMid, scanAmp, lastCam = -1e9, seenNear = 1e9, seenFar = 0, seenX = 1e9, seenY = 1e9, refT = -1e9, refX, refY, refQx, refQy;
+    private int refBase = -1, trimN, scanEnds;
+    private double outX, outY;                     // from the HIVE out over our CELL (field, length 1), smoothed
+    private int rowN;
+    private double fx, fy, aimDist, lastSeen = -1e9, lastStale = 1e9, lastStamp;
     private int tags;
     // modes
     private boolean fixed, frozen, autoFire, flyWasOn;
@@ -200,7 +223,23 @@ public abstract class TeleopLite extends OpMode {
         maxDeg = Math.max(a, b);
         resetPot(pot.getVoltage());
         double cal = Calib.V_FRONT + 10 * Calib.V_RIGHT + 100 * Calib.V_BACK;
-        if (cal != trimCal) { trim = 0; trimCal = cal; }
+        if (cal != trimCal) { trimCal = cal; trimKnown = loadTrim(cal); }
+    }
+
+    /** The gear error learned in the last run, if the pot calibration is still the same one. false = nothing saved. */
+    private static boolean loadTrim(double cal) {
+        trim = 0;
+        try {
+            String[] v = ReadWriteFile.readFile(AppUtil.getInstance().getSettingsFile(TRIM_FILE)).trim().split("\\s+");
+            double t = Double.parseDouble(v[1]);
+            if (Math.abs(Double.parseDouble(v[0]) - cal) > 1e-6 || !(Math.abs(t) <= TRIM_MAX_DEG)) return false;
+            trim = t;
+            return true;
+        } catch (Exception e) { return false; }
+    }
+
+    private static void saveTrim() {
+        try { ReadWriteFile.writeFile(AppUtil.getInstance().getSettingsFile(TRIM_FILE), trimCal + " " + trim); } catch (Exception ignored) { }
     }
 
     /** Start the pot filter at this reading (INIT: the turret may be turned by hand before START). */
@@ -236,7 +275,7 @@ public abstract class TeleopLite extends OpMode {
         presses();                                  // buttons held from INIT do not count
         clock.reset();
         MatchLog.NOTE = String.format(java.util.Locale.US,               // which code + dashboard values made this log
-                "build 19 kP=%s kD=%s kS=%s kV=%s kI=%s LEAD_S=%s POT_CHECK=%s SOTM=%s FRONT=%s RIGHT=%s BACK=%s",
+                "build 20 kP=%s kD=%s kS=%s kV=%s kI=%s LEAD_S=%s POT_CHECK=%s SOTM=%s FRONT=%s RIGHT=%s BACK=%s",
                 kP, kD, kS, kV, kI, LEAD_S, POT_CHECK, SOTM, Calib.V_FRONT, Calib.V_RIGHT, Calib.V_BACK);
         log = new MatchLog(red() ? "lite_red" : "lite_blue", LOG_COLUMNS);
     }
@@ -262,9 +301,11 @@ public abstract class TeleopLite extends OpMode {
         readOdometry(dt);
         readPot(dt);
         hT[hI] = now; hX[hI] = x; hY[hI] = y; hHead[hI] = head; hDeg[hI] = Calib.turretDeg(goodV);   // unfiltered (as SAFE)
-        hFast[hI] = Math.abs(turretVel) + Math.abs(Math.toDegrees(omega));
+        double w = Math.toDegrees(omega);
+        hFast[hI] = Math.abs(turretVel + w) + FAST_PART * (Math.abs(turretVel) + Math.abs(w));
         hI = (hI + 1) % H;
         readCamera(now);                            // STEP 1
+        otherSide();
 
         // ---------- buttons ----------
         if (pr[0]) { if (fixed) fixed = false; else setFixed("FRONT", Calib.V_FRONT); }
@@ -275,15 +316,19 @@ public abstract class TeleopLite extends OpMode {
         if (pr[5]) fw.setOn(!fw.isOn());
         if (pr[6]) autoFire = !autoFire;
         if (pr[7]) frozen = !frozen;
-        if (gamepad1.share) { haveAim = searching = false; cellBase = -1; nPts = 0; tags = 0; turretOff = ""; stalls = 0; wrongLoops = 0; }
+        if (gamepad1.share) { haveAim = searching = false; cellBase = -1; nPts = lockSum = 0; tags = 0; turretOff = ""; stalls = 0; wrongLoops = 0; }
 
         // ---------- turret ----------
-        searching &= !fixed && haveAim && gamepad1.right_trigger <= 0.5;   // R2: back to the last point
+        boolean r2 = gamepad1.right_trigger > 0.5, driving = Math.hypot(vx, vy) > SLOW_MM_S;
+        double pointCm = Math.hypot(fx - x, fy - y) / 10;             // robot -> CELL point
+        boolean seenHere = Math.hypot(x - seenX, y - seenY) < 150                // tags were seen from this very spot,
+                || pointCm > seenNear + 10 && pointCm < seenFar - 10;            // or from closer AND from farther
+        searching &= !fixed && haveAim && !driving && (!r2 || seenHere);        // driving, or R2 where tags are not a must: back to the point
         aim(dt);                                    // STEPS 2-4 -> target, rate
         double err = target - deg;
         boolean slow = Math.abs(turretVel) <= HOLD_MAX_VEL;
         if (Math.abs(err) <= DEADBAND_DEG && slow) holding = true;                    // on target and stopped: hold
-        else if (Math.abs(rate) > HOLD_MAX_RATE || (Math.abs(err) > HOLD_DEG && (++outLoops >= 3 || !slow))) holding = false;
+        else if (Math.abs(rate) > HOLD_MAX_RATE || (Math.abs(err) > HOLD_DEG && (++outLoops >= 3 || !slow && Math.abs(err) > 2 * HOLD_DEG))) holding = false;
         if (Math.abs(err) <= HOLD_DEG) outLoops = 0;                                  // target moves / left it (3 loops, or fast)
         double p = kV * rate + (holding ? 0 : kD * (rate - turretVel));              // holding: no noisy damping
         if (holding || err * iSum < 0) iSum = 0;                                      // on target / passed it
@@ -323,7 +368,6 @@ public abstract class TeleopLite extends OpMode {
         turret.setPower(p);
 
         // ---------- flywheel ----------
-        boolean r2 = gamepad1.right_trigger > 0.5;
         if (r2) fw.setOn(true);
         if (fw.isOn() && !flyWasOn && fw.getVelocity() < 100) power.learnFromFlywheelStart();
         flyWasOn = fw.isOn();
@@ -332,25 +376,29 @@ public abstract class TeleopLite extends OpMode {
         fw.update(volts);
 
         // ---------- shoot ----------
-        boolean onTarget = (fixed || haveAim) && !searching && !saturated && badLoops < 2 && deadLoops == 0   // 1 spike: still ok; 0 V / 3.3 V: no angle
+        boolean onTarget = (fixed || haveAim && lockSum >= LOCK_SUM) && !searching && !saturated && badLoops < 2 && deadLoops == 0   // 1 spike: still ok; 0 V / 3.3 V: no angle
                 && Math.abs(err) <= AIM_TOL_DEG;
         if (!onTarget) onSince = -1; else if (onSince < 0) onSince = now;
         // aimed at an empty spot (point wrong, or the HIVE tipped): search. While the robot drives, the odometry aim stays.
-        if (fixed || frozen || r2 || !onTarget || tags > 0 || Math.abs(rate) > HOLD_MAX_RATE) stareSince = now;
-        else if (now - stareSince > SEARCH_MS) searching = true;
+        boolean stare = !fixed && !frozen && onTarget && tags == 0;
+        if (!stare || r2 || Math.abs(rate) > HOLD_MAX_RATE) stareSince = now;
+        if (!stare || !seenHere || driving || now - lastCam > CAM_DEAD_MS) goneSince = now;
+        if (now - stareSince > SEARCH_MS || now - goneSince > GONE_MS) { searching = true; scanMid = deg; scanAmp = SEARCH_DEG; scanEnds = 0; stareSince = goneSince = now; }
         boolean steady = onTarget && now - onSince >= AIM_SETTLE_MS;
         boolean slowEnough = !SOTM || Math.hypot(vx, vy) <= SOTM_MAX_MM_S;
         String why = !fw.isOn() ? "flywheel OFF (Square)"
                 : frozen ? "turret FROZEN (R1): R2 shoots"
                 : fixed ? "FIXED " + fixedName + ": R2 shoots"
-                : !haveAim || searching ? "scanning for tags"
+                : now - lastCam > CAM_DEAD_MS ? "NO CAMERA: Touchpad = FIXED FRONT"
+                : searching ? "NO TAGS: HIVE tipped? Other side!  L2 = shoot anyway"
+                : !haveAim ? "scanning for tags"
                 : tags < FIRE_MIN_TAGS ? "looking for tags"
                 : saturated ? "turret at limit - turn robot"
                 : !steady ? "aiming"
                 : !slowEnough ? "too fast for SOTM"
                 : !fw.isAtSpeed() ? "speeding up" : "FIRE";
         boolean auto = autoFire && why.equals("FIRE");
-        boolean r2Ready = frozen || steady || (!fixed && !haveAim);
+        boolean r2Ready = frozen || steady;                         // no CELL: the turret sweeps, a shot goes anywhere. L2 = shoot anyway
         boolean feed = fw.isAtSpeed() && (auto || (r2 && r2Ready));
 
         // ---------- intake + stagiu ----------
@@ -380,14 +428,15 @@ public abstract class TeleopLite extends OpMode {
                 : deadLoops >= 3 ? String.format("OFF: pot reads %.2f V = NO SIGNAL (wire / port 'potTurela')", potRaw)
                 : fixed ? "FIXED " + fixedName : frozen ? "FROZEN (R1)" : haveAim && !searching ? "AIM" : "SCAN");
         telemetry.addData("AUTO-FIRE", autoFire ? "ON" : "OFF - hold R2");
-        telemetry.addData("SHOOT", deadMan ? "L2 DEAD MAN" : r2 ? (feed ? "R2: FIRING" : "R2: waiting") : why);
+        telemetry.addData("SHOOT", deadMan ? "L2 DEAD MAN" : r2 ? (feed ? "R2: FIRING" : "R2 waiting: " + why) : why);
         telemetry.addData("Speed", "%.0f / %.0f", fw.getVelocity(), fw.getTarget());
         telemetry.addData("Intake / stagiu", "%+.0f / %+.0f  (+ = in)%s", in, st, gamepad1.circle ? "  UNJAM: Circle held" : "");
         telemetry.addData("Tags / dist", "%d / %.0f cm%s", tags, aimDist, SOTM ? " (virtual)" : "");
+        telemetry.addData("CELL", cellBase < 0 ? "none" : "tags " + cellBase + "-" + (cellBase + 3) + (fromLowered ? "  (worked out from the LOWERED CELL's tags)" : ""));
         telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f  pot %.3f V%s%s", deg, target, err, potRaw, potOk ? (potV < 0.44 || potV > 1.86 ? "  OUTSIDE 0.46-1.84 V: pot gear slipped?" : "") : "  POT BAD (glitch)",
                 now < restUntil ? "  STUCK - resting" : stalls > 0 ? "  (stuck " + stalls + "x)" : "");
         telemetry.addData("Robot", "%.0f mm/s  %.0f deg/s%s", Math.hypot(vx, vy), Math.toDegrees(omega), odoFault ? "  ODOMETRY FAULT" : odoFrozen ? "  ODOMETRY FROZEN: check Pinpoint wire, restart robot" : "");
-        telemetry.addData("Turret trim", "%+.1f deg%s", trim, trimN < 40 ? "  (learning: drive around)" : Math.abs(trim) > 8 ? "  POT GEAR SLIPPED or bad FRONT: run ROBOT CALIBRATION" : "  OK");
+        telemetry.addData("Turret trim", "%+.1f deg%s", trim, !trimKnown ? "  (learning: drive around)" : Math.abs(trim) > 8 ? "  POT GEAR SLIPPED or bad FRONT: run ROBOT CALIBRATION" : "  OK");
         telemetry.addData("Loop", "%.1f ms   battery %.2f V", loopAvg, volts);
         telemetry.addData("Log", log == null || log.file.isEmpty() ? "NOT WRITING" : log.file);
         telemetry.update();
@@ -398,9 +447,13 @@ public abstract class TeleopLite extends OpMode {
     private void aim(double dt) {
         rate = 0;
         saturated = false;
-        if (fixed) { target = clampDeg(Calib.turretDeg(fixedV)); return; }
+        if (fixed) { target = clampDeg(Calib.turretDeg(fixedV) - (trimKnown ? trim : 0)); return; }
         if (!haveAim || searching) {                                // no CELL: sweep
-            if (deg >= maxDeg - 5) scanDir = -1; else if (deg <= minDeg + 5) scanDir = 1;   // the TURRET reached the end
+            double lo = searching ? Math.max(minDeg, scanMid - scanAmp) : minDeg, hi = searching ? Math.min(maxDeg, scanMid + scanAmp) : maxDeg;
+            if (scanDir > 0 ? deg >= hi - 5 : deg <= lo + 5) {      // the TURRET reached the end
+                if (searching && ++scanEnds == 2) scanAmp = 360;    // looked at both sides of the point: go on, to the real end
+                else scanDir = -scanDir;
+            }
             target = clampDeg(target + scanDir * SCAN_DEG_S * dt);
             rate = scanDir * SCAN_DEG_S;
             return;
@@ -447,7 +500,7 @@ public abstract class TeleopLite extends OpMode {
             vy += VEL_ALPHA * (uy - vy);
         }
         if (good || !flagged && odoBad >= 2 && !Double.isNaN(px + py + h)) {
-            if (!good) { nPts = 0; refT = -1e9; }                     // the pose really jumped: find the CELL again
+            if (!good) { nPts = lockSum = rowN = 0; refT = -1e9; seenX = 1e9; }   // the pose really jumped: find the CELL again
             x = px; y = py; head = h; odoBad = 0;
         } else if (++odoBad < 3) {                                    // bad read: move on with the last speeds
             x += vx * dt; y += vy * dt; head = AngleUnit.normalizeRadians(head + omega * dt);
@@ -486,18 +539,27 @@ public abstract class TeleopLite extends OpMode {
     /** STEP 1: new frame with our CELL -> field point (fx, fy), using the pose when the picture was taken. */
     private void readCamera(double now) {
         camFrame = false;
-        if (now - lastSeen > LOST_MS) tags = 0;
+        if (now - lastSeen > LOST_MS) {
+            tags = 0;
+            if (haveAim && lockSum < LOCK_SUM) { haveAim = searching = false; cellBase = -1; }   // seen for a moment only: not a lock
+        }
         LLResult r = ll.getLatestResult();
         if (r == null) return;
         double stale = r.getStaleness();
-        boolean fresh = stale < lastStale;                          // staleness drops on a new frame
+        // NEW PICTURE = the Limelight's own time stamp changed. getStaleness() counts from the last time the hub ASKED (every
+        // 10 ms), so it also drops for the same old picture, and it misses new ones. Only used if there is no stamp.
+        double stamp = r.getTimestamp();
+        boolean fresh = stamp > 0 ? stamp != lastStamp : stale < lastStale;
+        lastStamp = stamp;
         lastStale = stale;
+        if (fresh) lastCam = now;                                   // the camera works (it may see nothing)
         if (!fresh || !r.isValid()) return;
-        int[] bases = red() ? new int[]{30, 34} : new int[]{38, 42};
-        List<CellVision.Tag> t = cellBase >= 0 ? CellVision.tags(r, cellBase) : new java.util.ArrayList<>();
-        if (t.isEmpty() && (cellBase < 0 || searching || now - lastSeen > LOST_MS)) t = CellVision.tags(r, bases);   // ours gone: most tags
-        double[] c = CellVision.center(t, Calib.CAM_PITCH_DEG, Calib.DIST_SCALE);
-        if (c == null || !potOk) return;
+        CellVision.Cell up = CellVision.raised(r, cellBase, Calib.CAM_PITCH_DEG, Calib.DIST_SCALE, red() ? new int[]{30, 34} : new int[]{38, 42});
+        if (up == null || !potOk) return;
+        // the other CELL is up now = the HIVE tipped and we came to its other side. OTHER_FRAMES in a row: aim at that one
+        if (cellBase < 0 || up.base == cellBase) otherN = 0;
+        else if (++otherN < OTHER_FRAMES) return;
+        double[] c = up.c;
         double tFrame = now - stale - r.getCaptureLatency() - r.getTargetingLatency();
         camFrame = true; camF = c[0]; camL = c[1]; camStale = now - tFrame;
         int j = (hI - 1 + H) % H;
@@ -505,21 +567,30 @@ public abstract class TeleopLite extends OpMode {
         int k = (j + 1) % H;                                        // first loop after it (if there is one yet)
         boolean after = k != hI && hT[k] > hT[j];
         double u = after ? Math.max(0, Math.min(1, (tFrame - hT[j]) / (hT[k] - hT[j]))) : 0;
-        tags = t.size();
+        tags = up.n;
+        fromLowered = up.fromLowered;
         lastSeen = now;
-        int base = t.get(0).base;
+        int base = up.base;
         if (haveAim && Math.max(hFast[j], after ? hFast[k] : 0) > FAST_DEG_S) return;   // swinging: tags count, the point stays
         // pose + turret AT the picture time: in between the two loops (a loop is ~20 ms: at 100 deg/s that is 2 deg)
         double px = hX[j] + u * (hX[k] - hX[j]), py = hY[j] + u * (hY[k] - hY[j]);
         double a = hHead[j] + u * AngleUnit.normalizeRadians(hHead[k] - hHead[j])
                 + Math.toRadians(hDeg[j] + u * (hDeg[k] - hDeg[j]));   // turret direction on the field then
-        learnTrim(tFrame, base, px, py, c[0] * Math.cos(a) - c[1] * Math.sin(a), c[0] * Math.sin(a) + c[1] * Math.cos(a));
+        if (!up.fromLowered) learnTrim(tFrame, base, px, py, c[0] * Math.cos(a) - c[1] * Math.sin(a), c[0] * Math.sin(a) + c[1] * Math.cos(a));
         a += Math.toRadians(trim);
         double nx = px + c[0] * Math.cos(a) - c[1] * Math.sin(a);
         double ny = py + c[0] * Math.sin(a) + c[1] * Math.cos(a);
-        if (!haveAim || searching || base != cellBase) nPts = 0;                   // new CELL: start the list again
+        if (!haveAim || searching || base != cellBase) nPts = lockSum = 0;         // new CELL: start the list again
+        if (base != cellBase) rowN = 0;
+        if (up.row != null) {                                       // upright tags: the row runs to our right, so "out" = toward us
+            double rx = up.row[0] * Math.cos(a) - up.row[1] * Math.sin(a), ry = up.row[0] * Math.sin(a) + up.row[1] * Math.cos(a);
+            double g = Math.max(0.05, 1.0 / ++rowN);
+            outX += g * (ry - outX);
+            outY += g * (-rx - outY);
+        }
         int keep = Math.max(1, Math.min(9, CELL_FRAMES));
         if (nPts < keep) nPts++;
+        lockSum = Math.min(LOCK_SUM, lockSum + (tags >= 2 ? 4 : 1));
         for (int i = nPts - 1; i > 0; i--) { ptX[i] = ptX[i - 1]; ptY[i] = ptY[i - 1]; }   // newest first
         ptX[0] = nx; ptY[0] = ny;
         fx = median(ptX, nPts);
@@ -527,6 +598,21 @@ public abstract class TeleopLite extends OpMode {
         cellBase = base;
         haveAim = true;
         searching = false;
+        if (tags >= 2) { double d = Math.hypot(fx - x, fy - y) / 10; seenNear = Math.min(seenNear, d); seenFar = Math.max(seenFar, d); seenX = x; seenY = y; }
+    }
+
+    /** We drove past the HIVE: take the CELL on our side (its point is worked out, the camera then corrects it). */
+    private void otherSide() {
+        double len = Math.hypot(outX, outY);
+        if (!haveAim || searching || rowN < ROW_FRAMES || len < 0.9) return;
+        double ox = outX / len, oy = outY / len, d = CellVision.CELL_TO_CELL_MM;
+        if ((x - fx) * ox + (y - fy) * oy + d / 2 > -SIDE_MM) return;   // from the middle of the HIVE, + = the side of our CELL
+        fx -= ox * d;
+        fy -= oy * d;
+        outX = -outX;
+        outY = -outY;
+        cellBase = (red() ? 30 + 34 : 38 + 42) - cellBase;
+        nPts = 0;
     }
 
     /** px, py = turret pivot; qx, qy = pivot -> CELL on the field if the pot angle were right. See TRIM at the top. */
@@ -538,7 +624,7 @@ public abstract class TeleopLite extends OpMode {
         double e = AngleUnit.normalizeDegrees(Math.toDegrees(Math.atan2(my, mx) - Math.atan2(cy, cx)));
         if (Math.hypot(mx, my) < TRIM_MOVE_MM || ratio < 0.75 || ratio > 1.33 || Math.abs(e) > TRIM_MAX_DEG) return;
         trim += Math.max(-0.3, Math.min(0.3, TRIM_GAIN * (e - trim)));
-        trimN++;
+        if (++trimN >= 40) trimKnown = true;
     }
 
     // ===================== small helpers =====================
@@ -576,6 +662,7 @@ public abstract class TeleopLite extends OpMode {
     @Override
     public void stop() {
         if (log != null) log.close();
+        if (trimN >= 40) saveTrim();
         for (DcMotor mo : new DcMotor[]{stanga, dreapta, intake, stagiu, turret}) if (mo != null) mo.setPower(0);
         if (fw != null) fw.stop();
         if (ll != null) ll.stop();

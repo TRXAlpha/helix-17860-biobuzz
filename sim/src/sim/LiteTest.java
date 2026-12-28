@@ -3,6 +3,7 @@ package sim;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import org.firstinspires.ftc.teamcode.teleop.lite.TeleopLite;
 import org.firstinspires.ftc.teamcode.teleop.lite.TeleopLiteBlue;
+import org.firstinspires.ftc.teamcode.teleop.lite.TeleopLiteRed;
 import org.firstinspires.ftc.teamcode.teleop.safe.TeleopSafeBlue;
 
 import java.util.function.Supplier;
@@ -56,6 +57,14 @@ public class LiteTest {
         double lo = 0.3, hi = 2.0;
         for (int i = 0; i < 60; i++) { double m = (lo + hi) / 2; if (World.turretDeg(m) > deg) lo = m; else hi = m; }
         return (lo + hi) / 2;
+    }
+    static void hive(boolean red, int up) { World.HIVE_X = red ? -324 : 324; World.AUD_TAG = red ? 34 : 38; World.FAR_TAG = red ? 30 : 42; World.OTHER_TAGS = new int[0]; World.hiveSet(up); }
+    static double state(String f) { try { java.lang.reflect.Field x = TeleopLite.class.getDeclaredField(f); x.setAccessible(true); return ((Number) x.get(op)).doubleValue(); } catch (ReflectiveOperationException e) { throw new RuntimeException(e); } }
+    static double trimOf(String line) { return Double.parseDouble(line.trim().split(" ")[0]); }
+    /** The robot app restarts: the static values are gone. file = delete turret_trim.txt too. */
+    static void forgetTrim(boolean file) {
+        try { for (String n : new String[]{"trim", "trimCal"}) { java.lang.reflect.Field f = TeleopLite.class.getDeclaredField(n); f.setAccessible(true); f.setDouble(null, 0); } } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+        if (file) com.qualcomm.robotcore.util.ReadWriteFile.FS.remove("turret_trim.txt");
     }
     static void check(String what, boolean ok) { System.out.printf("      %s %s%n", ok ? "PASS" : "FAIL", what); if (!ok) fails++; }
     static String tl(String k) { String v = World.tele.last.get(k); return v == null ? "-" : v; }
@@ -431,9 +440,78 @@ public class LiteTest {
         System.out.println("\n=== 21. STARING AT NOTHING (logs: up to 69 s): the CELL point is wrong, no tags in sight ===");
         place(0, -150, 90 + 20, 0.727);
         final boolean[] moved = {false};
-        run(TeleopLiteBlue::new, 12, 11, t -> { if (t > 2 && !moved[0]) { moved[0] = true; World.HX = 2000; World.HY = -1500; } });   // CELL now far right
+        run(TeleopLiteBlue::new, 12, 11, t -> { if (t > 2 && !moved[0]) { moved[0] = true; World.HX = 2000; World.HY = -1500; World.ROW = -Math.PI / 2; } });   // CELL now far right, its tags toward us
+        World.ROW = 0;
         System.out.printf("   9 s later: aim error %.2f deg | %s%n", sumErr / n, tl("TURRET"));
         check("it searched and found the CELL again", sumErr / n < 3);
+
+        System.out.println("\n=== 22. THE REAL HIVE: tags under both CELLS. It must aim at the RAISED one (build 19: the first ID in its list) ===");
+        TeleopLite.SOTM = true;
+        for (int k = 0; k < 4; k++) {
+            boolean red = k < 2; int up = k % 2 == 0 ? -1 : 1; int bad = 0; double worst = 0;
+            for (int sp = 0; sp < 5; sp++) {                         // 5 spots on the open side, straight and from the sides
+                place((red ? -32.4 : 32.4) + (sp - 2) * 50, up * (Math.abs(sp - 2) == 2 ? 110 : 145), up < 0 ? 100 : -80, 0.9);
+                hive(red, up);
+                run(red ? TeleopLiteRed::new : TeleopLiteBlue::new, 8, 6, t -> {});
+                worst = Math.max(worst, maxErr); if ((int) state("cellBase") != World.FIRST_TAG) bad++;
+            }
+            System.out.printf("   %s, %s CELL up: wrong CELL at %d of 5 spots, worst aim error %.2f deg%n", red ? "RED " : "BLUE", up < 0 ? "audience" : "far     ", bad, worst);
+            check((red ? "RED" : "BLUE") + " aims at the raised CELL from all 5 spots, within 3 deg", bad == 0 && worst < 3);
+        }
+
+        System.out.println("\n=== 23. THE HIVE TIPS and we drive round it. The other CELL must be the target when we get there ===");
+        TeleopLite.SOTM = false;                                      // (it aims ahead of the CELL while we drive: not an error)
+        for (int k = 0; k < 2; k++) {
+            place(32.4 - 100, -130, 90, 1.1); hive(false, -1);         // CELL to our right: the turret can reach it all the way
+            final double[] on = {-1}, there = {-1}; final boolean[] tip = {false}; final int kk = k;
+            run(TeleopLiteBlue::new, 12, 10, t -> {
+                World.SEE_LOWERED = kk == 0;
+                if (t > 3 && !tip[0]) { tip[0] = true; World.hiveTip(); }
+                World.pad.left_stick_y = (float) (t > 4.5 && World.y < 1200 ? -0.7 : 0);
+                if (there[0] < 0 && World.y > 500) there[0] = t;
+                if (there[0] > 0 && t > there[0] && on[0] < 0 && Math.abs(World.aimErr()) < 3) on[0] = t;
+            });
+            System.out.printf("   lowered tags %s: on the new CELL %.2f s after we pass the frame, at the end %.2f deg off, cell %.0f (should be %d)%n", k == 0 ? "seen    " : "not seen", on[0] - there[0], maxErr, state("cellBase"), World.FIRST_TAG);
+            check("new CELL within 1 s, under 3 deg at the end", on[0] > 0 && on[0] - there[0] < 1 && maxErr < 3 && (int) state("cellBase") == World.FIRST_TAG);
+        }
+
+        TeleopLite.SOTM = true;
+        System.out.println("\n=== 24. R2 WITHOUT A CELL: the turret sweeps, a ball would go anywhere ===");
+        for (int k = 0; k < 2; k++) {
+            place(0, -150, 90, 1.1); final int kk = k;
+            run(TeleopLiteBlue::new, 6, 1, t -> { World.CAMERA_BLOCKED = true; World.pad.right_trigger = 1; World.pad.left_trigger = kk; });
+            System.out.printf("   %-28s shots in 5 s: %d | %s%n", k == 0 ? "R2, camera sees nothing" : "R2 + L2 (shoot anyway)", shots, tl("SHOOT"));
+            check(k == 0 ? "no blind shots" : "L2 still shoots", k == 0 ? shots == 0 : shots > 5);
+        }
+
+        System.out.println("\n=== 25. CAMERA DIES while aimed: the odometry keeps the aim and R2 still shoots. Dead from the start: FIXED works ===");
+        place(0, -150, 90 + 20, 0.727);
+        run(TeleopLiteBlue::new, 8, 4, t -> { World.CAMERA_DEAD = t > 2; World.pad.right_trigger = t > 3.5 ? 1 : 0; });
+        System.out.printf("   dies after 2 s: %d shots in 4 s, worst miss %.2f deg | %s%n", shots, maxMiss, tl("SHOOT"));
+        check("camera died: R2 shoots on the odometry aim, under 4 deg", shots > 5 && maxMiss < 4);
+        place(0, -150, 90, 1.1);
+        run(TeleopLiteBlue::new, 8, 4, t -> { World.CAMERA_DEAD = true; World.pad.touchpad = t > 2 && t < 2.05; World.pad.right_trigger = t > 3 ? 1 : 0; });
+        System.out.printf("   dead from the start, Touchpad = FIXED FRONT: %d shots in 4 s | %s%n", shots, tl("TURRET"));
+        check("no camera at all: FIXED + R2 shoots", shots > 5);
+        place(0, -150, 90, 1.1); run(TeleopLiteBlue::new, 4, 1, t -> World.CAMERA_DEAD = true);
+        check("no camera: the screen says so (" + tl("SHOOT") + ")", tl("SHOOT").contains("NO CAMERA"));
+
+        System.out.println("\n=== 26. SLIPPED GEAR, NEXT RUN: the learned error comes back after a robot restart, the fixed spots use it ===");
+        forgetTrim(true);
+        place(0, -170, 90 + 30, 1.0); World.TURRET_SLIP = -25;
+        run(TeleopLiteBlue::new, 24, 14, t -> { World.pad.left_stick_y = (float) (t > 1 ? (t % 4 < 2 ? 0.6 : -0.6) : 0); World.pad.right_stick_x = (float) (t > 1 ? 0.25 * Math.sin(t * 1.3) : 0); });
+        double learned = trimOf(tl("Turret trim"));
+        forgetTrim(false);                                          // app restarted: only the file is left
+        place(0, -150, 90, 1.1); World.TURRET_SLIP = -25;
+        run(TeleopLiteBlue::new, 4, 3, t -> { World.CAMERA_BLOCKED = true; World.pad.touchpad = t > 0.5 && t < 0.55; });
+        double front = Math.toDegrees(World.wrap(World.camHeading() - World.h));
+        System.out.printf("   learned %+.1f deg (true -25), after the restart %+.1f, FIXED FRONT really points %.1f deg from the front%n", learned, trimOf(tl("Turret trim")), front);
+        check("trim survives the restart, FRONT within 7 deg (without it: 25)", Math.abs(trimOf(tl("Turret trim")) - learned) < 0.2 && Math.abs(front) < 7);
+        forgetTrim(false); org.firstinspires.ftc.teamcode.Calib.V_FRONT += 0.01;   // turret calibrated again
+        place(0, -150, 90, 1.1); run(TeleopLiteBlue::new, 1, 0, t -> World.CAMERA_BLOCKED = true);
+        org.firstinspires.ftc.teamcode.Calib.V_FRONT -= 0.01;
+        check("a new calibration starts from 0 (" + tl("Turret trim").trim() + ")", Math.abs(trimOf(tl("Turret trim"))) < 0.05);
+        forgetTrim(true);
 
         System.out.println(fails == 0 ? "\nALL PASS" : "\n" + fails + " FAIL");
     }

@@ -31,24 +31,94 @@ public class CellVision {
         }
     }
 
-    /** Tags of the cluster (one of the given base ids) with the most tags in this frame. Empty if none. */
+    /** Tags of the cluster (one of the given base ids) with the most tags in this frame. Empty if none.
+     *  A LOWERED CELL (see upsideDown) is skipped: never aim at it, never calibrate on it. */
     public static List<Tag> tags(LLResult r, int... bases) {
         List<Tag> best = new ArrayList<>();
         for (int base : bases) {
-            List<Tag> now = new ArrayList<>();
-            boolean[] has = new boolean[4];
-            for (LLResultTypes.FiducialResult f : r.getFiducialResults()) {
-                int i = f.getFiducialId() - base;
-                if (i < 0 || i > 3 || has[i]) continue;
-                Position p = f.getTargetPoseCameraSpace().getPosition().toUnit(DistanceUnit.MM);
-                double range = Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
-                if (range < MIN_RANGE_MM || range > MAX_RANGE_MM) continue;
-                has[i] = true;
-                now.add(new Tag(base, i, range, f.getTargetXDegrees(), f.getTargetYDegrees()));
-            }
-            if (now.size() > best.size()) best = now;
+            List<Tag> now = cluster(r, base);
+            if (now.size() > best.size() && !upsideDown(now)) best = now;
         }
         return best;
+    }
+
+    /** All tags of one cluster in this frame. */
+    private static List<Tag> cluster(LLResult r, int base) {
+        List<Tag> now = new ArrayList<>();
+        boolean[] has = new boolean[4];
+        for (LLResultTypes.FiducialResult f : r.getFiducialResults()) {
+            int i = f.getFiducialId() - base;
+            if (i < 0 || i > 3 || has[i]) continue;
+            Position p = f.getTargetPoseCameraSpace().getPosition().toUnit(DistanceUnit.MM);
+            double range = Math.sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+            if (range < MIN_RANGE_MM || range > MAX_RANGE_MM) continue;
+            has[i] = true;
+            now.add(new Tag(base, i, range, f.getTargetXDegrees(), f.getTargetYDegrees()));
+        }
+        return now;
+    }
+
+    // ===================== which CELL is up? =====================
+    // The tags are UNDER both CELLS. From the open side of the HIVE the camera sees the raised CELL's tags, and behind
+    // them the lowered CELL's tags too (closer than ~90 cm it sees ONLY those: the raised ones are above the picture).
+    // The lowered ones are upside down: their IDs count from right to left. That is how we tell them apart.
+
+    /** What one frame says about the RAISED CELL. */
+    public static class Cell {
+        public final int base, n;              // lowest tag ID of the raised CELL, tags used
+        public final double[] c;               // its center from the turret pivot, {forward, left} mm
+        public final boolean fromLowered;      // worked out from the lowered CELL's tags
+        public final double[] row;             // direction of the tag row, lowest to highest ID, {forward, left}. null = too rough
+        Cell(int base, int n, double[] c, boolean fromLowered, double[] row) { this.base = base; this.n = n; this.c = c; this.fromLowered = fromLowered; this.row = row; }
+    }
+
+    public static double CELL_TO_CELL_MM = 628;        // raised to lowered tag row, on the floor: 2 x 362.6 mm x cos 30 deg
+    public static double MIN_ROW_MM = 200;             // row direction from tags closer together than this is too rough
+
+    /** true = these tags are upside down = the LOWERED CELL. 1 tag: can not tell -> false. */
+    public static boolean upsideDown(List<Tag> t) {
+        Tag lo = null, hi = null;
+        for (Tag x : t) { if (lo == null || x.i < lo.i) lo = x; if (hi == null || x.i > hi.i) hi = x; }
+        return lo != hi && hi.tx < lo.tx;              // tx: + = right. Upright = the highest ID is on the right
+    }
+
+    /** The raised CELL of our HIVE (pair = its two base ids), or null. known = the CELL we aim at now, -1 = none. */
+    public static Cell raised(LLResult r, int known, double pitchDeg, double scale, int... pair) {
+        Cell low = null, one = null;
+        for (int k = 0; k < 2; k++) {
+            List<Tag> t = cluster(r, pair[k]);
+            if (t.isEmpty()) continue;
+            double[] c = center(t, pitchDeg, scale);
+            if (t.size() == 1) {                       // 1 tag: up or down? Only sure if we aim at this CELL already
+                if (pair[k] == known || known < 0 && one == null) one = new Cell(pair[k], 1, c, false, null);
+                continue;
+            }
+            double[] row = row(t, pitchDeg, scale);
+            if (!upsideDown(t)) return new Cell(pair[k], t.size(), c, false, row[2] < MIN_ROW_MM ? null : row);
+            if (row[2] >= MIN_ROW_MM) {
+                double nx = -row[1], ny = row[0];      // across the row, toward us: there is the raised CELL
+                if (nx * c[0] + ny * c[1] > 0) { nx = -nx; ny = -ny; }
+                low = new Cell(pair[1 - k], t.size(), new double[]{c[0] + nx * CELL_TO_CELL_MM, c[1] + ny * CELL_TO_CELL_MM}, true, null);
+            }
+        }
+        return low != null ? low : one;
+    }
+
+    /** Direction of the tag row (unit vector, lowest to highest ID) and its length in mm. */
+    private static double[] row(List<Tag> t, double pitchDeg, double scale) {
+        double[] off = {-TAG_OUTER_MM, -TAG_INNER_MM, TAG_INNER_MM, TAG_OUTER_MM};
+        Tag lo = t.get(0), hi = lo;
+        for (Tag x : t) { if (x.i < lo.i) lo = x; if (x.i > hi.i) hi = x; }
+        double[] a = floor(lo, pitchDeg, scale), b = floor(hi, pitchDeg, scale);
+        double dx = b[0] - a[0], dy = b[1] - a[1], len = Math.max(1, Math.hypot(dx, dy));
+        return new double[]{dx / len, dy / len, off[hi.i] - off[lo.i]};
+    }
+
+    /** One tag -> point on the floor from the lens, {forward, left} mm. Exact for a camera that looks up by pitchDeg. */
+    private static double[] floor(Tag t, double pitchDeg, double scale) {
+        double tx = Math.tan(Math.toRadians(t.tx)), ty = Math.tan(Math.toRadians(t.ty)), p = Math.toRadians(pitchDeg);
+        double z = t.range * scale / Math.sqrt(1 + tx * tx + ty * ty);          // along the lens axis
+        return new double[]{z * (Math.cos(p) - Math.sin(p) * ty), -z * tx};     // tx is + to the right -> + = left
     }
 
     /** CELL center from the TURRET PIVOT, {forward, left} in mm. Null if no tags. */
@@ -58,10 +128,9 @@ public class CellVision {
         double[] px = new double[4], py = new double[4];
         boolean[] has = new boolean[4];
         for (Tag t : tags) {
-            double horiz = t.range * scale * Math.cos(Math.toRadians(pitchDeg + t.ty));
-            double b = -Math.toRadians(t.tx);                  // tx is + to the right -> + = left
-            px[t.i] = horiz * Math.cos(b);                     // forward from the lens
-            py[t.i] = horiz * Math.sin(b);                     // left of the lens
+            double[] f = floor(t, pitchDeg, scale);
+            px[t.i] = f[0];                                    // forward from the lens
+            py[t.i] = f[1];                                    // left of the lens
             has[t.i] = true;
         }
         int lo = -1, hi = -1;

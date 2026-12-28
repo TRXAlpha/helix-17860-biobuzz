@@ -11,7 +11,9 @@ public class World {
     public static double t = 0;
     public static Gamepad pad = new Gamepad();
     public static Tele tele = new Tele();
-    public static Random rnd = new Random(1);
+    /** Random seed of every test. -Dseed=5 runs the same tests with other noise: a test that only passes with seed 1 proves nothing. */
+    public static long SEED = Long.getLong("seed", 1);
+    public static Random rnd = new Random(SEED);
 
     // ---- truth ----
     public static double x, y, h, v, omega;                 // robot pose (field), forward speed, yaw rate
@@ -30,6 +32,26 @@ public class World {
     public static int SECOND_TAG = 0; public static double HX2 = 0, HY2 = 0;   // the other CELL's first tag + place (0 = none)
     public static int[] OTHER_TAGS = {30, 34, 42};          // other clusters (placed elsewhere)
     public static boolean CAMERA_BLOCKED = false, DEBUG = false;
+    // ---- the real HIVE (HIVE_REAL = true): two CELLS on one arm that tips +/-30 deg. Numbers: game manual 9.6 + 9.9 and
+    // the tag layout in FTC SDK 12 (AprilTagGameDatabase). The tags are UNDER both CELLS, so from the open side the camera
+    // sees the raised CELL's tags AND, behind them, the lowered CELL's tags upside down. ----
+    public static boolean HIVE_REAL = false;
+    public static double HIVE_X = 0, HIVE_Y = 0, HIVE_Z = 1116.5, HIVE_TILT = Math.toRadians(30), TAG_ARM = 362.6, TAG_UNDER = 56;
+    public static double hivePhi = 0, hiveGoal = 0;         // < 0: audience CELL up (at -y), > 0: far CELL up (+y)
+    public static int AUD_TAG = 38, FAR_TAG = 42;           // blue. Red: 34, 30
+    public static boolean SEE_LOWERED = true;               // false: the camera never detects the lowered CELL's tags
+    public static double RES_X = 640, MIN_TAG_PX = 0, MAX_VIEW_DEG = 65;   // smaller or flatter tags are not detected
+    /** Put the hive at rest with this CELL up (-1 audience, +1 far). */
+    public static void hiveSet(int up){ HIVE_REAL = true; hivePhi = hiveGoal = up * HIVE_TILT; hiveTruth(); }
+    /** The HIVE tips: ~0.8 s to the other side. */
+    public static void hiveTip(){ hiveGoal = -hiveGoal; }
+    public static boolean hiveMoving(){ return hivePhi != hiveGoal; }
+    public static int hiveUp(){ return hiveGoal > 0 ? 1 : -1; }
+    static double[] hiveTag(int side, int i){               // tag i (0 = lowest ID) of the CELL on that side -> field x, y, height
+        double[] off = {-165.1,-69.85,69.85,165.1}; double yy = side*TAG_ARM, z = -TAG_UNDER, c = Math.cos(hivePhi), s = Math.sin(hivePhi);
+        return new double[]{HIVE_X - side*off[i], HIVE_Y + yy*c - z*s, HIVE_Z + yy*s + z*c}; }
+    static void hiveTruth(){ int up = hiveUp(); double keep = hivePhi; hivePhi = hiveGoal; double[] a = hiveTag(up,1), b = hiveTag(up,2); hivePhi = keep;
+        HX = (a[0]+b[0])/2; HY = (a[1]+b[1])/2; ROW = up < 0 ? 0 : Math.PI; FIRST_TAG = up < 0 ? AUD_TAG : FAR_TAG; }
     public static double BAD_FRAMES = 0;                    // share of camera frames that are wrong (range +/-25 %, angle +/-6 deg)
     public static double FOV_X = 27.25, FOV_Y = 21, MAX_RANGE = 3500, FPS = 40;
     public static double DRIVE_MAX = 1500, TRACK = 380;     // mm/s at 12 V, track width
@@ -83,6 +105,7 @@ public class World {
     static Motor m(String n){ return (Motor) dev.get(n); }
 
     public static int POT_MODE = 0;            // 0 good, 1 random spikes (bad contact), 2 dead (reads 0 V), 3 small 1-loop spikes
+    public static double POT_SPIKES = 0.02;    // POT_MODE 3: part of the loops with a spike
     public static double POT_OFFSET = 0;       // slipped pot: reads this many volts off (smoothly)
     public static double POT_NOISE = 0.002;    // V, pot noise (1 sigma)
     public static double TURRET_STATIC = 0;    // power to break a STOPPED turret free (stiction; 0 = same as FRIC)
@@ -92,7 +115,7 @@ public class World {
     public static double potVolts(){
         if (POT_MODE == 2) return 0.0;
         if (POT_MODE == 1 && rnd.nextDouble() < 0.08) return potV + (rnd.nextBoolean() ? 1 : -1) * (0.5 + rnd.nextDouble());
-        if (POT_MODE == 3 && rnd.nextDouble() < 0.02) return potV + (rnd.nextBoolean() ? 1 : -1) * (0.05 + 0.1 * rnd.nextDouble());   // logs: 0.02-0.16 V
+        if (POT_MODE == 3 && rnd.nextDouble() < POT_SPIKES) return potV + (rnd.nextBoolean() ? 1 : -1) * (0.05 + 0.1 * rnd.nextDouble());   // logs: 0.02-0.16 V
         return potV + POT_OFFSET + rnd.nextGaussian()*POT_NOISE; }
 
     // ---- turret angle model = same pot formula as the code (assumes calibration is right) ----
@@ -172,6 +195,8 @@ public class World {
         if (m("stagiu").power <= 0.5 && feedT < 0) feedT = Math.min(0, feedT + dt);
         iTot = iDrive + iTur + iFly + iFeed + 1.0;
         vbat = VOC - RBAT*iTot;
+        if (HIVE_REAL && hivePhi != hiveGoal) {                          // tipping
+            double st = 2*HIVE_TILT/0.8*dt, e = hiveGoal - hivePhi; hivePhi = Math.abs(e) <= st ? hiveGoal : hivePhi + Math.copySign(st, e); hiveTruth(); }
         // limelight frames
         if (t >= nextFrame) { nextFrame = t + 1.0/FPS; frame(); }
         t += dt;
@@ -185,9 +210,24 @@ public class World {
             double ch = camHeading(), cxp = px() + CAM_FWD*Math.cos(ch), cyp = py() + CAM_FWD*Math.sin(ch);
             double pr = Math.toRadians(CAM_PITCH_TRUE);
             boolean bad = BAD_FRAMES > 0 && rnd.nextDouble() < BAD_FRAMES; double badScale = bad ? 1 + (rnd.nextBoolean() ? 0.25 : -0.25) : 1, badTx = bad ? (rnd.nextBoolean() ? 6 : -6) : 0;   // bad frame: range + angle off
+            if (HIVE_REAL) for (int side = -1; side <= 1; side += 2) for (int i = 0; i < 4; i++) {
+                double[] q = hiveTag(side, i); double dx = q[0] - cxp, dy = q[1] - cyp, dz = q[2] - CAM_H;
+                double f = dx*Math.cos(ch) + dy*Math.sin(ch), lft = -dx*Math.sin(ch) + dy*Math.cos(ch);
+                double zc = f*Math.cos(pr) + dz*Math.sin(pr), up = -f*Math.sin(pr) + dz*Math.cos(pr), xc = -lft;
+                if (zc <= 0 || !SEE_LOWERED && side * hivePhi < 0) continue;
+                double tx = Math.toDegrees(Math.atan2(xc, zc)), ty = Math.toDegrees(Math.atan2(up, zc)), range = Math.sqrt(dx*dx + dy*dy + dz*dz);
+                double cosView = -(dy*Math.sin(hivePhi) - dz*Math.cos(hivePhi)) / range;                 // tag faces down: normal (0, sin, -cos)
+                double px = 82.55 * cosView / zc * RES_X / (2*Math.tan(Math.toRadians(27.25)));          // the short side in the picture
+                if (Math.abs(tx) > FOV_X - 1.5 || Math.abs(ty) > FOV_Y - 1.5 || range > MAX_RANGE || cosView < Math.cos(Math.toRadians(MAX_VIEW_DEG)) || px < MIN_TAG_PX) continue;
+                double rs = RANGE_SCALE * (1 + rnd.nextGaussian()*0.01) * badScale;
+                LLResultTypes.FiducialResult fr = new LLResultTypes.FiducialResult();
+                fr.id = (side < 0 ? AUD_TAG : FAR_TAG) + i; fr.tx = tx + badTx + rnd.nextGaussian()*0.1; fr.ty = ty + rnd.nextGaussian()*0.1;
+                fr.p = new Position(xc*rs, -up*rs, zc*rs);
+                r.fid.add(fr);
+            }
             List<int[]> all = new ArrayList<>();
-            for (int i = 0; i < 4; i++) all.add(new int[]{FIRST_TAG + i, i, 0});
-            for (int base : OTHER_TAGS) for (int i = 0; i < 4; i++) all.add(new int[]{base + i, i, 1});
+            if (!HIVE_REAL) for (int i = 0; i < 4; i++) all.add(new int[]{FIRST_TAG + i, i, 0});
+            if (!HIVE_REAL) for (int base : OTHER_TAGS) for (int i = 0; i < 4; i++) all.add(new int[]{base + i, i, 1});
             for (int[] tg : all) {
                 double tx0, ty0;
                 if (tg[2] == 0) { double[] q = tagPos(tg[1]); tx0 = q[0]; ty0 = q[1]; }
@@ -210,7 +250,13 @@ public class World {
         pend.add(new double[]{t}); pendR.add(r);
         // deliver after 20 ms (capture + targeting latency)
     }
+    /** true = like the real Limelight3A class: the hub asks for the newest result every 10 ms, and getStaleness() counts from the
+     *  last ASK, not from the picture (SDK 12, LLResult.setControlHubTimeStamp). A repeated picture looks fresh again. */
+    public static boolean LL_POLL = false; public static double pollT = 0;
+    public static boolean CAMERA_DEAD = false;              // no new pictures at all (cable, Limelight reboot)
     public static void deliver(){
+        if (CAMERA_DEAD) return;
+        if (LL_POLL) { if (t - pollT < 0.010) return; pollT = t; }
         while (!pend.isEmpty() && t - pend.get(0)[0] >= 0.020) { llLatest = pendR.get(0); pend.remove(0); pendR.remove(0); }
     }
 
@@ -218,8 +264,10 @@ public class World {
 
     public static void reset(){
         t = 0; x = y = h = v = omega = 0; potV = 1.1; potW = 0; fly = 0; flyMeas = 0; FLY_NOISE = 5; FLY_LAG = 0; vbat = VOC; iTot = 0; nextFrame = 0; llLatest = null;
-        pend.clear(); pendR.clear(); shots = 0; shotAimMax = 0; shotPct.clear(); feedT = 0; pad = new Gamepad(); tele = new Tele(); rnd = new Random(1);
+        pend.clear(); pendR.clear(); shots = 0; shotAimMax = 0; shotPct.clear(); feedT = 0; pad = new Gamepad(); tele = new Tele(); rnd = new Random(SEED);
         for (Object o : dev.values()) if (o instanceof Motor) { ((Motor) o).power = 0; ((Motor) o).dir = DcMotorSimple.Direction.FORWARD; ((Motor) o).amps = 0; ((Motor) o).zpb = DcMotor.ZeroPowerBehavior.FLOAT; }
+        if (HIVE_REAL) { HIVE_REAL = false; HX = HY = ROW = 0; FIRST_TAG = 38; }
+        RES_X = 640; MIN_TAG_PX = 0; SEE_LOWERED = true; LL_POLL = false; pollT = 0; FPS = 40; CAMERA_DEAD = false; POT_SPIKES = 0.02;
         CAMERA_BLOCKED = false; SECOND_TAG = 0; PIVOT_FWD = 0; TURRET_SLIP = 0; ODO_BAD_READ = false; ODO_GLITCH = 0; java.util.Arrays.fill(turretCmd, 0); turretK = 0;
         POT_MODE = 0; POT_OFFSET = 0; POT_NOISE = 0.002; TURRET_STATIC = 0; BAD_FRAMES = 0; TURRET_FRIC = 0.08; LL_TIME_ERR = 0; TURRET_JAMMED = false; TURRET_BACKWARDS = false; ODO_FROZEN = false; ODO_FAULT = false;
         applyFit(); vbat = VOC;
