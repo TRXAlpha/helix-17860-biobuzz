@@ -21,11 +21,13 @@ Changed the code? Press **Reload my code** (about 3 s). Hold OPTIONS on the cont
 ## Make it match the real robot
 A wrong number here teaches the driver a wrong habit. So measure, in this order:
 
-1. **Shot distance and angle.** Best: copy `shot_table.csv` from the robot to `sim3d/settings/`. With 3 points over 60 cm, the sim works out both.
+1. **How fast it drives.** Best: copy a TeleopLite match log from the robot into `sim3d/settings/` and start the sim (or press RELOAD).
+   `adb pull /sdcard/FIRST/lite_logs`. The sim learns speed, pull, friction and turning from it and writes them into `robot.properties`. It needs about one minute of real driving, partly at full stick.
+   Without a log: film the robot. Full stick from a stop, seconds for 4 tiles (`DRIVE_T`). Full stick on the spot, seconds for 5 turns (`TURN_T`). Type both into the Menu.
+2. **Shot distance and angle.** Best: copy `shot_table.csv` from the robot to `sim3d/settings/`. With 3 points over 60 cm, the sim works out both.
    Without a table: find the distance where the fixed speed puts balls in the middle of the CELL. Then film one shot from the side for the angle.
-2. **How often it misses.** 20 shots from one place. Raise "Shot scatter" until the sim misses as often.
-3. **Mass and balance point.** A scale, and a pipe under the robot.
-4. **Turning.** Full right stick for 3 s. Compare turns per second and how far the robot drifts. Change `TURN_SCRUB` and `CG_X`.
+3. **How often it misses.** 20 shots from one place. Raise "Shot scatter" until the sim misses as often.
+4. **Mass and balance point.** A scale, and a pipe under the robot.
 5. **Balls.** Drop a POLLEN from 100 cm, roll one on the tiles. `BOUNCE_*` and `ROLL_M`.
 
 All numbers are in `robot.properties`. Each one says where it comes from: `[CODE]`, `[PHOTO]`, `[SPEC]` or `[GUESS]`.
@@ -33,7 +35,7 @@ All numbers are in `robot.properties`. Each one says where it comes from: `[CODE
 ## What is simulated
 - Balls: weight, bounce, spin, sliding, rolling, air drag, ball on ball, ball on robot, balls that go into the CELL and bounce out.
 - HIVES: a real seesaw. Nobody counts balls. It tips when they weigh enough: 8 POLLEN, or 3 NECTAR + 3 POLLEN, as on the field.
-- Robot: motor curves, wheel grip and slip, weight shift, walls, the leaning frame legs, a ball that jams the robot.
+- Robot: motor curves, friction and drag of the gears (under about 0.2 stick it does not move), wheel grip and slip, weight shift, walls, the leaning frame legs, a ball that jams the robot.
 - Turret (stiction, dead time, hard stops), flywheel dip per ball, battery sag, the REV pot curve, Pinpoint, Limelight (range, angle, blur, delay, tags hidden behind the frame), hub loop time, controller delay.
 - Match clock, score, PARK. The Helix robot cannot take NECTAR, so the human player adds one only when you press `N`.
 - A NECTAR does not fit under the roller. It can block the mouth. Press Circle and drive back.

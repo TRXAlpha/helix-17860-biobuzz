@@ -11,11 +11,11 @@ import java.util.*;
 /** Real time: runs Sim at 1x with the wall clock, sends the picture 125 times a second, listens to the page. */
 public class Main {
     static Web web; static double speed = 1; static boolean paused; static final Map<String, Class<?>> tele = new TreeMap<>(String.CASE_INSENSITIVE_ORDER), auto = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-    static final Map<String, String> pre = new HashMap<>(); static List<String> skipped = new ArrayList<>(); static boolean reload, fresh = true; static double bump; static String mode = "free", selT = "", selA = "";
+    static final Map<String, String> pre = new HashMap<>(); static List<String> skipped = new ArrayList<>(); static String fitNote = ""; static boolean reload, fresh = true; static double bump; static String mode = "free", selT = "", selA = "";
 
     /** Returns true = compile again and start again (the RELOAD button). */
     public static boolean run(File home, File classes, List<String> notCompiled, int port, boolean browser) throws Exception {
-        Sim.HOME = home; skipped = notCompiled; findOps(classes); Sim.init();
+        Sim.HOME = home; skipped = notCompiled; findOps(classes); P.load(new File(home, "robot.properties")); fitNote = DriveFit.auto(home); Sim.init();
         File[] old = new File(home, "out-logs/FIRST/lite_logs").listFiles(); if (old != null && old.length > 40) { Arrays.sort(old, Comparator.comparingLong(File::lastModified)); for (int i = 0; i < old.length - 40; i++) old[i].delete(); }   // match logs of the sim: keep 40
         for (int i = 0; ; i++) try { web = new Web(new File(home, "web"), port + i); port += i; break; } catch (java.net.BindException e) { if (i > 9) throw e; }
         web.fieldJson = field(); selT = tele.keySet().stream().filter(n -> n.toLowerCase().contains("lite") && n.toLowerCase().contains("red")).findFirst().orElse(tele.isEmpty() ? "" : tele.keySet().iterator().next());
@@ -90,7 +90,7 @@ public class Main {
         int me = Sim.blue ? 1 : 0; double[] tips = new double[Sim.tipT.size()]; for (int i = 0; i < tips.length; i++) tips[i] = Sim.tipT.get(i);
         Map<String, Object> m = Web.map("tele", World.tele.shown, "op", Sim.opName, "error", Sim.error, "score", Sim.score(), "tips", Sim.ph.tips[me], "tipT", tips, "cell", Sim.ph.inCell(me), "up", Sim.ph.up[me], "shots", Sim.shots, "hits", Sim.hits, "picked", Sim.picked, "miss", new int[]{Sim.missShort, Sim.missLong, Sim.missSide, Sim.missOther, Sim.missOut}, "last", Sim.lastShot, "travel", Sim.travel, "loop", Sim.loopMs, "ev", ev);
         if (full) { Map<String, Object> r = new LinkedHashMap<>(); for (java.lang.reflect.Field f : P.class.getFields()) if (f.getType() == double.class) try { r.put(f.getName(), f.getDouble(null)); } catch (Exception ignored) { }
-            m.putAll(Web.map("teleops", new ArrayList<>(tele.keySet()), "autos", new ArrayList<>(auto.keySet()), "pre", pre, "skipped", skipped, "robot", r, "shot", Sim.shotNote, "table", Sim.simTable(), "blue", Sim.blue, "far", Sim.spot == 1, "mode", mode, "selT", selT, "selA", selA, "human", Sim.humanAuto, "problem", P.problem, "runs", history())); }
+            m.putAll(Web.map("teleops", new ArrayList<>(tele.keySet()), "autos", new ArrayList<>(auto.keySet()), "pre", pre, "skipped", skipped, "robot", r, "shot", Sim.shotNote, "drive", Sim.ph.driveNote + (DriveFit.used(Sim.HOME) ? " (from your match log)" : " (not measured on your robot)"), "fit", fitNote, "table", Sim.simTable(), "blue", Sim.blue, "far", Sim.spot == 1, "mode", mode, "selT", selT, "selA", selA, "human", Sim.humanAuto, "problem", P.problem + Sim.ph.driveBad, "runs", history())); }
         return Web.js(m);
     }
     static String field() {

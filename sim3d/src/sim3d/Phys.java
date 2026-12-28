@@ -136,15 +136,46 @@ public class Phys {
     public double ampsL, ampsR, slip;
     final double[] extF = new double[3];                           // push on the robot from jammed balls: fx, fy, torque
     public double bumps;                                           // strongest hit this step (sound)
-    double iz, jW, ke, kt, ohm, rollRes = 0.02, gearFr = 0.03;   // wheels sinking into the foam (part of the weight), gear friction (part of the stall torque)
+    double iz, jW, ke, kt, ohm, rollRes = 0.02, gearFr, drag, scrub, spin;   // wheels sinking into the foam (part of the weight); gears: dry friction (part of the stall torque), drag that grows with speed (N m s); what fights a turn: dry (N m), growing with the turn rate (N m s)
+    boolean noWalls; public double topSpeed, topTurn; public String driveNote = "", driveBad = "";
 
     public void setup() {
         eTile = P.bounce(P.BOUNCE_TILE_CM); eHard = P.bounce(P.BOUNCE_HARD_CM); eCell = P.bounce(P.BOUNCE_CELL_CM);
         cRoll = 1.0 / (2 * G * Math.max(0.1, P.ROLL_M));           // v^2 = 2 c g s with v = 1
-        iz = P.MASS * (P.LENGTH * P.LENGTH + P.WIDTH * P.WIDTH) / 12;
+        motor(P.DRIVE_EFF); gearFr = P.DRIVE_FRIC; solveDrive();
+        buildField();
+    }
+    double eff;
+    void motor(double e) {
+        eff = e; iz = P.MASS * (P.LENGTH * P.LENGTH + P.WIDTH * P.WIDTH) / 12;
         ohm = 12 / P.DRIVE_STALL_A; ke = 12 * 0.97 / (P.DRIVE_RPM * 2 * Math.PI / 60); kt = P.DRIVE_STALL_NM / P.DRIVE_STALL_A;
         jW = 0.0024;                                               // rotor x gear^2 + 2 wheels + shaft, one side
-        buildField();
+    }
+
+    // ---- the drive must be as fast as the real robot: DRIVE_T and TURN_T come from a stopwatch (or a match log), drag and spin follow from them ----
+    private static double[] solved = {}; static final double TILES4 = 2.4384;
+    private void solveDrive() {
+        double[] key = {P.MASS, P.LENGTH, P.WIDTH, P.DRIVE_RPM, P.DRIVE_STALL_NM, P.DRIVE_STALL_A, P.DRIVE_EFF, P.DRIVE_FRIC, P.WHEEL_D, P.TRACK, P.WHEELBASE, P.CG_X, P.CG_H, P.MU_GRIP, P.MU_OMNI, P.VOC, P.RBAT, P.DRIVE_T, P.TURN_T, P.TURN_SCRUB};
+        if (solved.length > 0 && Arrays.equals(key, Arrays.copyOf(solved, key.length))) { int n = key.length; scrub = P.TURN_SCRUB; drag = solved[n]; spin = solved[n + 1]; topSpeed = solved[n + 2]; topTurn = solved[n + 3]; note(solved[n + 4], solved[n + 5]); return; }
+        Phys q = new Phys(); q.motor(eff); q.gearFr = gearFr; q.noWalls = true;
+        double lo = 0, hi = 0.5; for (int i = 0; i < 18; i++) { q.drag = (lo + hi) / 2; if (q.time(false) < P.DRIVE_T) lo = q.drag; else hi = q.drag; } q.drag = drag = lo < 1e-4 ? 0 : (lo + hi) / 2;
+        q.scrub = scrub = P.TURN_SCRUB; lo = 0; hi = 12; for (int i = 0; i < 18; i++) { q.spin = (lo + hi) / 2; if (q.time(true) < P.TURN_T) lo = q.spin; else hi = q.spin; } q.spin = spin = lo < 1e-3 ? 0 : (lo + hi) / 2;
+        double a = q.time(false), b = q.time(true); q.pwrL = q.pwrR = 1; q.rest(); for (int i = 0; i < 6000; i++) q.lap(); topSpeed = Math.hypot(q.rvx, q.rvy); q.rest(); q.pwrL = -1; q.pwrR = 1; for (int i = 0; i < 4000; i++) q.lap(); topTurn = Math.toDegrees(Math.abs(q.rw));
+        solved = Arrays.copyOf(key, key.length + 6); int n = key.length; solved[n] = drag; solved[n + 1] = spin; solved[n + 2] = topSpeed; solved[n + 3] = topTurn; solved[n + 4] = a; solved[n + 5] = b; note(a, b);
+    }
+    private void note(double a, double b) {
+        driveNote = String.format(Locale.US, "4 tiles in %.2f s, 5 turns in %.1f s, top speed %.2f m/s, %.0f deg/s", a, b, topSpeed, topTurn);
+        driveBad = (Math.abs(a - P.DRIVE_T) > 0.06 ? String.format(Locale.US, "DRIVE_T: this motor and weight need %.2f s for 4 tiles. ", a) : "") + (Math.abs(b - P.TURN_T) > 0.25 ? String.format(Locale.US, "TURN_T: this motor and weight need %.1f s for 5 turns. ", b) : "");
+    }
+    void rest() { rx = ry = rh = rvx = rvy = rw = wL = wR = accX = 0; Arrays.fill(jl, 0); Arrays.fill(jt, 0); brakeL = brakeR = true; vbat = 12.4; }
+    /** 1 ms of the robot alone, on an endless floor, with the battery sag of its own drive motors. */
+    void lap() { vbat = 12.5 - P.RBAT * (1.2 + Math.max(0, ampsL * pwrL) + Math.max(0, ampsR * pwrR)); robotStep(); }
+    void alone() { robotStep(); }
+    /** Seconds for 4 tiles from a stop, or for 5 turns on the spot, at full stick. */
+    double time(boolean turn) {
+        rest(); pwrL = turn ? -1 : 1; pwrR = 1; double a = 0;
+        for (int i = 1; i < 30000; i++) { lap(); if (turn) a += Math.abs(rw) * DT; if (turn ? a >= 10 * Math.PI : rx >= TILES4) return i * DT; }
+        return 30;
     }
 
     // ======================= one step =======================
@@ -168,8 +199,8 @@ public class Phys {
         for (int k = 0; k < 2; k++) {
             double p = k == 0 ? pwrL : pwrR, w = k == 0 ? wL : wR; boolean br = k == 0 ? brakeL : brakeR;
             double v = p * vbat, i = 0;
-            if (p != 0 || br) { double a = kt * P.DRIVE_EFF / ohm; double wn1 = (w + h / jW * a * v) / (1 + h / jW * a * ke); i = (v - ke * wn1) / ohm; w = wn1; }
-            double fr = gearFr * P.DRIVE_STALL_NM / jW * h; w = Math.abs(w) <= fr ? 0 : w - Math.copySign(fr, w);      // gear friction
+            if (p != 0 || br) { double a = kt * eff / ohm; double wn1 = (w + h / jW * a * v) / (1 + h / jW * a * ke); i = (v - ke * wn1) / ohm; w = wn1; }
+            w /= 1 + drag / jW * h; double fr = gearFr * (1 + 0.25 * Math.exp(-Math.abs(w) / 0.6)) * P.DRIVE_STALL_NM / jW * h; w = Math.abs(w) <= fr ? 0 : w - Math.copySign(fr, w);      // gears: they stick a little more when they stand still
             if (k == 0) { wL = w; ampsL = i; } else { wR = w; ampsR = i; }
         }
         rvx += extF[0] / m * h; rvy += extF[1] / m * h; rw += extF[2] / iz * h; extF[0] = extF[1] = extF[2] = 0;
@@ -195,10 +226,10 @@ public class Phys {
         }
         slip = maxSlip;
         double roll = rollRes * G * h; fxB = Math.abs(fxB) <= roll ? 0 : fxB - Math.copySign(roll, fxB);
-        double scrub = P.TURN_SCRUB / iz * h; w = Math.abs(w) <= scrub ? 0 : w - Math.copySign(scrub, w);
+        w /= 1 + spin / iz * h; double sc = scrub / iz * h; w = Math.abs(w) <= sc ? 0 : w - Math.copySign(sc, w);
         accX += ((fxB - vfx) / h - accX) * 0.02;
         rvx = fxB * c - fyB * s; rvy = fxB * s + fyB * c; rw = w;
-        robotWalls(c, s);
+        if (!noWalls) robotWalls(c, s);
         // move the center of mass, then find the rear axle point again
         double gx = rx + P.CG_X * c + rvx * h, gy = ry + P.CG_X * s + rvy * h;
         rh = Math.atan2(Math.sin(rh + rw * h), Math.cos(rh + rw * h));

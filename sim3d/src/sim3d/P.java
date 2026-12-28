@@ -6,8 +6,8 @@ import java.util.*;
 /** All numbers of robot.properties. A public static field has the same name as its key. Units: m, kg, s, rad unless the name says so. */
 public class P {
     public static double SHOT_HOME_CM = 130, SHOT_TPS = 1120, SHOT_ANGLE = 60, EXIT_H = 0.38, EXIT_FWD = 0.06, SCATTER_SPEED = 0.012, SCATTER_DEG = 0.8;
-    public static double MASS = 11, DRIVE_RPM = 435, DRIVE_STALL_NM = 1.83, DRIVE_STALL_A = 9.2, DRIVE_EFF = 0.85, WHEEL_D = 0.102, TRACK = 0.404, WHEELBASE = 0.275,
-            WIDTH = 0.452, LENGTH = 0.405, REAR = 0.066, CG_X = 0.11, CG_H = 0.14, MU_GRIP = 1.0, MU_OMNI = 0.85, TURN_SCRUB = 1.2;
+    public static double MASS = 8, DRIVE_RPM = 435, DRIVE_STALL_NM = 1.83, DRIVE_STALL_A = 9.2, DRIVE_EFF = 0.85, WHEEL_D = 0.102, TRACK = 0.404, WHEELBASE = 0.275,
+            WIDTH = 0.452, LENGTH = 0.405, REAR = 0.066, CG_X = 0.11, CG_H = 0.14, MU_GRIP = 1.0, MU_OMNI = 0.85, DRIVE_FRIC = 0.14, DRIVE_T = 2.1, TURN_T = 9, TURN_SCRUB = 1.2;
     public static double TURRET_GAIN = 2.5, TURRET_TAU = 0.02, TURRET_DELAY = 0.033, TURRET_FRIC = 0.10, TURRET_STATIC = 0.19, POT_NOISE = 0.002, PIVOT_FWD = 0.07, TURRET_SLIP = 0;
     public static double FLY_VPV = 183, FLY_FRIC_V = 0.4, FLY_TAU = 0.6, FLY_NOISE = 6, FLY_DIP = 0.06, FLY_DIP_NECTAR = 0.10;
     public static double FEED_S = 0.30, ROLLER_X = 0.285, ROLLER_Z = 0.085, ROLLER_R = 0.052, ROLLER_W = 0.27, ROLLER_V = 1.6, ROLLER_K = 100, ROLLER_MU = 2.2,
