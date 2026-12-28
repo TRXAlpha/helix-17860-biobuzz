@@ -22,7 +22,7 @@ Changed the code? Press **Reload my code** (about 3 s). Hold OPTIONS on the cont
 A wrong number here teaches the driver a wrong habit. So measure, in this order:
 
 1. **How fast it drives.** Best: copy a TeleopLite match log from the robot into `sim3d/settings/` and start the sim (or press RELOAD).
-   `adb pull /sdcard/FIRST/lite_logs`. The sim learns speed, pull, friction and turning from it and writes them into `robot.properties`. It needs about one minute of real driving, partly at full stick.
+   `adb pull /sdcard/FIRST/lite_logs`. The sim learns speed, pull, friction and turning from it, how fast and how late the turret is, and how often the pot, the Pinpoint and the loop make trouble. It writes all that into `robot.properties` and tells you what it found: this is also a check-up of the real robot. It needs about one minute of real driving, partly at full stick.
    Without a log: film the robot. Full stick from a stop, seconds for 4 tiles (`DRIVE_T`). Full stick on the spot, seconds for 5 turns (`TURN_T`). Type both into the Menu.
 2. **Shot distance and angle.** Best: copy `shot_table.csv` from the robot to `sim3d/settings/`. With 3 points over 60 cm, the sim works out both.
    Without a table: find the distance where the fixed speed puts balls in the middle of the CELL. Then film one shot from the side for the angle.
@@ -31,6 +31,17 @@ A wrong number here teaches the driver a wrong habit. So measure, in this order:
 5. **Balls.** Drop a POLLEN from 100 cm, roll one on the tiles. `BOUNCE_*` and `ROLL_M`.
 
 All numbers are in `robot.properties`. Each one says where it comes from: `[CODE]`, `[PHOTO]`, `[SPEC]` or `[GUESS]`.
+
+## The turret is not perfect, as on the real robot
+`REAL_FAULTS = 1` (Menu) turns on what the 21 Dec match logs show: the pot gear is about 20 deg off and slips on, pot spikes, wrong Pinpoint poses, wrong pictures. `ODO_FREEZE_MIN`: sometimes the Pinpoint stops answering. Then the turret loses the CELL and the Driver Station says ODOMETRY FROZEN: use a fixed spot, or start the OpMode again.
+
+The Menu shows which TeleopLite build drives. To compare with an older build: `start.bat --code d118c39` (build 18) or `--code f792ba1` (build 19). Your files do not change.
+
+| Sim, same drive, same faults | build 18 | build 20 |
+|---|---|---|
+| Aim within 3 deg while driving | 18 % | 52 % |
+| Aim within 3 deg standing | 23 % | 83 % |
+| Jumps per minute | 4.0 | 0.2 |
 
 ## What is simulated
 - Balls: weight, bounce, spin, sliding, rolling, air drag, ball on ball, ball on robot, balls that go into the CELL and bounce out.

@@ -7,5 +7,5 @@ if not defined J if exist "%LOCALAPPDATA%\Programs\Android Studio\jbr\bin\java.e
 if not defined J if exist "%JAVA_HOME%\bin\java.exe" set "J=%JAVA_HOME%\bin\java.exe"
 if not defined J where java >nul 2>nul && set "J=java"
 if not defined J echo No Java found. Install Android Studio or a JDK 17, then start again.& pause & exit /b 1
-"%J%" -Xmx400m sim3d\Start.java
+"%J%" -Xmx400m sim3d\Start.java %*
 pause

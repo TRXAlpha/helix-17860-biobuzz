@@ -25,8 +25,17 @@ public class Sim {
     static double potAngle(double v) { double b = 270 * v + 445.5, c = 120285 - 36450 * v; return (b - Math.sqrt(b * b - 4 * v * c)) / (2 * v); }
     /** Pot volts -> turret angle, deg, + = left of front. */
     public static double turretDeg(double v) { double p = potAngle(v), r = potAngle(V_RIGHT); return (p <= r ? (p - r) / (r - potAngle(V_BACK)) : (p - r) / (potAngle(V_FRONT) - r)) * 90 - 90; }
+    /** The turret turns equally fast everywhere, but the pot is not linear: the logs show 2.0 V/s in front and 2.9 V/s at the back at full power. */
+    static double shape(double v) { double k = 0.8 + (v - V_FRONT) / (V_BACK - V_FRONT) * 0.36; return Math.max(0.7, Math.min(1.25, k)); }
     /** Where the turret really points on the field, rad. */
-    public static double turretField() { return ph.rh + Math.toRadians(turretDeg(World.potV) + P.TURRET_SLIP); }
+    public static double turretField() { return ph.rh + Math.toRadians(turretDeg(World.potV) + slip); }
+    /** Deg the turret points left of what the pot says. The pot gear slips a little more when the turret is thrown around hard. */
+    public static double slip = 0; static double slipT, slipped; static final Random slipR = new Random(5);
+    static void slipStart() { slip = slipped = P.REAL_FAULTS > 0 ? P.TURRET_SLIP : 0; }
+    static void slipStep() {
+        if (P.REAL_FAULTS <= 0 || P.SLIP_MIN <= 0) { slip = P.REAL_FAULTS > 0 ? P.TURRET_SLIP : 0; return; }
+        if (Math.abs(potW) > 1.2) slipT += Phys.DT; if (slipT > 0 && slipR.nextDouble() < Phys.DT / (P.SLIP_MIN * 60)) { slipT = 0; slip = Math.max(-40, Math.min(40, slip + P.SLIP_STEP * slipR.nextGaussian())); }
+    }
     public static double pivotX() { return ph.rx + P.PIVOT_FWD * Math.cos(ph.rh); }
     public static double pivotY() { return ph.ry + P.PIVOT_FWD * Math.sin(ph.rh); }
     static double pw(String n) { World.Motor m = World.m(n); return m.dir == Direction.REVERSE ? -m.power : m.power; }
@@ -40,8 +49,8 @@ public class Sim {
         turCmd[turK++ & 255] = pw("turret");
         double p = turCmd[(turK - 1 - (int) Math.min(250, Math.round(P.TURRET_DELAY / h))) & 255], e = Math.abs(p) < P.TURRET_FRIC ? 0 : p - Math.copySign(P.TURRET_FRIC, p);
         if (Math.abs(potW) < 0.01 && Math.abs(p) < P.TURRET_STATIC) { e = 0; potW = 0; }
-        potW += (e * P.TURRET_GAIN * World.vbat / 12 - potW) * h / P.TURRET_TAU;
-        World.potV += potW * h;
+        potW += (e * P.TURRET_GAIN * shape(World.potV) * World.vbat / 12 - potW) * h / P.TURRET_TAU;
+        World.potV += potW * h; slipStep();
         if (World.potV < STOP_LO) { World.potV = STOP_LO; potW = 0; } if (World.potV > STOP_HI) { World.potV = STOP_HI; potW = 0; }
         // flywheel: 2 motors on one wheel, mounted as mirror images
         double f = (pw("turelaD") - pw("turelaS")) / 2, v = f * World.vbat, fly = World.fly;
@@ -198,6 +207,8 @@ public class Sim {
                 double k = 1000 * (1 + rnd.nextGaussian() * 0.01); LLResultTypes.FiducialResult fr = new LLResultTypes.FiducialResult();
                 fr.id = (h == 0 ? side < 0 ? 34 : 30 : side < 0 ? 38 : 42) + i; fr.tx = tx + rnd.nextGaussian() * (0.1 + sh * 100); fr.ty = ty + rnd.nextGaussian() * 0.1; fr.p = new Position(-l * k, -up * k, zc * k); r.fid.add(fr);
             }
+            if (P.REAL_FAULTS > 0 && !r.fid.isEmpty() && World.trouble.nextDouble() < 1 / (P.CAM_FPS * P.BAD_FRAME_S)) { double k = World.trouble.nextBoolean() ? 1.25 : 0.75, o = World.trouble.nextBoolean() ? 6 : -6, co = Math.cos(Math.toRadians(o)), si = Math.sin(Math.toRadians(o));   // a wrong picture: distance 25 % off, 6 deg to the side
+                for (LLResultTypes.FiducialResult f : r.fid) { f.tx += o; Position q = f.p; f.p = new Position(k * (q.x * co + q.z * si), k * q.y, k * (-q.x * si + q.z * co)); } }
             tagsSeen = r.fid.size(); pend.add(new Object[]{t, r});
         }
         if (t - World.pollT >= 0.010) { World.pollT = t; while (!pend.isEmpty() && t - (Double) pend.peek()[0] >= 0.020) World.llLatest = (LLResult) pend.poll()[1]; }
@@ -240,7 +251,7 @@ public class Sim {
         World.potV = V_FRONT; potW = 0; World.fly = 0; used = 0; World.vbat = P.VOC; Arrays.fill(turCmd, 0); World.llLatest = null; pend.clear();
         shots = hits = picked = spat = 0; tipT.clear(); lastTips[0] = lastTips[1] = 0; unlocked = 0; hpWait = 0; lastShot = ""; travel = 0; autoTips = 0; left = false; autoPark = false; missShort = missLong = missSide = missOther = missOut = 0;
     }
-    public static void init() { P.load(new File(HOME, "robot.properties")); ph.setup(); solveShot(); resetField(); }
+    public static void init() { P.load(new File(HOME, "robot.properties")); slipStart(); ph.setup(); solveShot(); resetField(); }
 
     /** Practice: 4 POLLEN from the floor go into the robot. */
     public static void refill() {

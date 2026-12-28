@@ -47,7 +47,17 @@ public class World {
         return o; }
     public static Motor m(String n) { return (Motor) dev.get(n); }
 
-    public static double potVolts() { return potV + rnd.nextGaussian() * sim3d.P.POT_NOISE; }
+    // ---- the troubles that the 21 Dec match logs show (REAL_FAULTS = 1). Their own dice: the rest of the sim stays the same with and without ----
+    public static double dirtyV = -1, freezeAt = -1;               // a worn spot on the pot (tests only); the Pinpoint stops answering: until the OpMode starts again
+    public static Random trouble = new Random(SEED + 99); private static int spikeN; private static double spikeV, tPot, tOdo; public static int spikes, badPoses;
+    private static boolean soon(double dt, double every) { return sim3d.P.REAL_FAULTS > 0 && every > 0 && trouble.nextDouble() < Math.min(0.1, dt) / every; }
+    /** The pot: noise, more of it while the turret motor works, and bad contacts: 0.02 to 1.5 V off for 1 loop, sometimes for 2 or 3. */
+    public static double potVolts() {
+        double dt = t - tPot, p = Math.abs(m("turret").power), v = potV + rnd.nextGaussian() * sim3d.P.POT_NOISE; tPot = t; if (sim3d.P.REAL_FAULTS > 0) v += trouble.nextGaussian() * sim3d.P.POT_MOTOR_NOISE * Math.min(1, p);
+        if (spikeN == 0 && soon(dt, sim3d.P.POT_SPIKE_S)) { double q = trouble.nextDouble(); spikeN = q < 0.7 ? 1 : q < 0.85 ? 2 : 3; spikeV = (trouble.nextBoolean() ? 1 : -1) * 0.02 * Math.pow(75, trouble.nextDouble()); spikes++; }
+        if (dirtyV > 0 && Math.abs(potV - dirtyV) < 0.012 && trouble.nextDouble() < 0.6) v += trouble.nextGaussian() * 0.25;      // a worn spot: bad contact every time the wiper is there
+        if (spikeN > 0) { spikeN--; v += spikeV * (0.7 + 0.6 * trouble.nextDouble()); }
+        return Math.max(0, Math.min(3.3, v)); }
 
     // ---- Pinpoint: pose since the last reset / setPosition, with a very small drift ----
     private static double x, y, h, rx, ry, rh;                     // x y h = what it says now, r* = what the code read last
@@ -61,14 +71,17 @@ public class World {
     public static void odoLift() { first = true; }
     public static void odoReset() { x = y = h = rx = ry = rh = 0; }
     public static void odoSet(double X, double Y, double H) { x = rx = X; y = ry = Y; h = rh = H; }
-    public static void odoRead() { rx = x + rnd.nextGaussian() * 0.1; ry = y + rnd.nextGaussian() * 0.1; rh = h + rnd.nextGaussian() * 0.0002; }
+    public static boolean frozen() { return freezeAt > 0 && t > freezeAt; }
+    public static void odoRead() { if (freezeAt < 0 && sim3d.P.ODO_FREEZE_MIN > 0 && soon(t - tOdo, sim3d.P.ODO_FREEZE_MIN * 60)) freezeAt = t; if (frozen()) { tOdo = t; ODO_BAD_READ = false; return; } rx = x + rnd.nextGaussian() * 0.1; ry = y + rnd.nextGaussian() * 0.1; rh = h + rnd.nextGaussian() * 0.0002;
+        double dt = t - tOdo; tOdo = t; ODO_BAD_READ = false;      // a bad read: X, Y or the heading is 0 or garbage for one loop. The driver flags about half of them
+        if (soon(dt, sim3d.P.ODO_BAD_S)) { badPoses++; ODO_BAD_READ = trouble.nextBoolean(); int k = trouble.nextInt(3); double g = trouble.nextBoolean() ? 0 : trouble.nextGaussian(); if (k == 0) rx = g * 4000; else if (k == 1) ry = g * 4000; else rh = g * 2; } }
     public static Pose2D odoPose() { return new Pose2D(rx, ry, wrap(rh)); }
 
     public static double wrap(double a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
 
     /** All motors off, like the hub does when an OpMode ends. */
     public static void motorsOff() { for (Object o : dev.values()) if (o instanceof Motor) { Motor m = (Motor) o; m.power = 0; } }
-    public static void newOpMode() { for (Object o : dev.values()) if (o instanceof Motor) { Motor m = (Motor) o; m.power = 0; m.dir = DcMotorSimple.Direction.FORWARD; m.zpb = DcMotor.ZeroPowerBehavior.BRAKE; } missing.clear(); tele = new Tele(); }
+    public static void newOpMode() { freezeAt = -1; for (Object o : dev.values()) if (o instanceof Motor) { Motor m = (Motor) o; m.power = 0; m.dir = DcMotorSimple.Direction.FORWARD; m.zpb = DcMotor.ZeroPowerBehavior.BRAKE; } missing.clear(); tele = new Tele(); }
 
     public static class Tele implements Telemetry {
         public List<String> shown = new ArrayList<>(); private List<String> cur = new ArrayList<>();

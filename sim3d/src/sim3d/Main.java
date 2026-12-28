@@ -64,7 +64,7 @@ public class Main {
             case "nectar": Sim.nectar(); break;
             case "human": Sim.humanAuto = q[1].equals("1"); break;
             case "table": if (q[1].equals("1")) Sim.makeTable(); else Sim.noTable(); fresh = true; break;
-            case "set": set(q[1], Double.parseDouble(q[2])); P.load(new File(Sim.HOME, "robot.properties")); Sim.stopAll(); Sim.ph.setup(); Sim.solveShot(); if (Sim.simTable()) Sim.makeTable(); Sim.phase = Sim.IDLE; Sim.resetField(); web.fieldJson = field(); fresh = true; web.text("{\"field\":true}"); break;
+            case "set": set(q[1], Double.parseDouble(q[2])); P.load(new File(Sim.HOME, "robot.properties")); Sim.stopAll(); Sim.slipStart(); Sim.ph.setup(); Sim.solveShot(); if (Sim.simTable()) Sim.makeTable(); Sim.phase = Sim.IDLE; Sim.resetField(); web.fieldJson = field(); fresh = true; web.text("{\"field\":true}"); break;
             case "reload": reload = true; break;
             default: }
     }
@@ -90,7 +90,7 @@ public class Main {
         int me = Sim.blue ? 1 : 0; double[] tips = new double[Sim.tipT.size()]; for (int i = 0; i < tips.length; i++) tips[i] = Sim.tipT.get(i);
         Map<String, Object> m = Web.map("tele", World.tele.shown, "op", Sim.opName, "error", Sim.error, "score", Sim.score(), "tips", Sim.ph.tips[me], "tipT", tips, "cell", Sim.ph.inCell(me), "up", Sim.ph.up[me], "shots", Sim.shots, "hits", Sim.hits, "picked", Sim.picked, "miss", new int[]{Sim.missShort, Sim.missLong, Sim.missSide, Sim.missOther, Sim.missOut}, "last", Sim.lastShot, "travel", Sim.travel, "loop", Sim.loopMs, "ev", ev);
         if (full) { Map<String, Object> r = new LinkedHashMap<>(); for (java.lang.reflect.Field f : P.class.getFields()) if (f.getType() == double.class) try { r.put(f.getName(), f.getDouble(null)); } catch (Exception ignored) { }
-            m.putAll(Web.map("teleops", new ArrayList<>(tele.keySet()), "autos", new ArrayList<>(auto.keySet()), "pre", pre, "skipped", skipped, "robot", r, "shot", Sim.shotNote, "drive", Sim.ph.driveNote + (DriveFit.used(Sim.HOME) ? " (from your match log)" : " (not measured on your robot)"), "fit", fitNote, "table", Sim.simTable(), "blue", Sim.blue, "far", Sim.spot == 1, "mode", mode, "selT", selT, "selA", selA, "human", Sim.humanAuto, "problem", P.problem + Sim.ph.driveBad, "runs", history())); }
+            m.putAll(Web.map("teleops", new ArrayList<>(tele.keySet()), "autos", new ArrayList<>(auto.keySet()), "pre", pre, "skipped", skipped, "robot", r, "shot", Sim.shotNote, "drive", Sim.ph.driveNote + (DriveFit.used(Sim.HOME) ? " (from your match log)" : " (not measured on your robot)"), "fit", fitNote.replace("\n", " \u00b7 "), "code", System.getProperty("sim3d.code", ""), "table", Sim.simTable(), "blue", Sim.blue, "far", Sim.spot == 1, "mode", mode, "selT", selT, "selA", selA, "human", Sim.humanAuto, "problem", P.problem + Sim.ph.driveBad, "runs", history())); }
         return Web.js(m);
     }
     static String field() {

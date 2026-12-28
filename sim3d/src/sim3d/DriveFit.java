@@ -24,11 +24,12 @@ public class DriveFit {
         for (File q : f) if (isLog(q)) { logs.add(q); id.append(q.getName()).append(' ').append(q.length()).append('\n'); }
         if (logs.isEmpty()) return "";
         try { if (mark.exists() && new String(Files.readAllBytes(mark.toPath()), StandardCharsets.UTF_8).startsWith(id + "=")) return ""; } catch (IOException ignored) { }
-        System.out.println("New match log in settings: the sim learns how your robot drives (up to a minute) ...");
-        String s = fit(logs);
+        System.out.println("New match log in settings: the sim learns how your robot drives and aims (up to a minute) ...");
+        String s = fit(logs), tu = TurretFit.fit(logs);
+        if (!tu.isEmpty()) try { for (String k : TurretFit.KEYS) Main.set(k, P.class.getField(k).getDouble(null)); } catch (Exception e) { tu = "could not write robot.properties: " + e; }
         if (s.startsWith("OK")) try { File p = new File(home, "robot.properties"); Main.set("DRIVE_FRIC", P.DRIVE_FRIC); Main.set("DRIVE_EFF", P.DRIVE_EFF); Main.set("DRIVE_T", P.DRIVE_T); Main.set("TURN_T", P.TURN_T); Main.set("TURN_SCRUB", P.TURN_SCRUB); P.load(p); } catch (Exception e) { s = "could not write robot.properties: " + e; }
-        try { Files.write(mark.toPath(), (id + "=" + (s.startsWith("OK") ? P.DRIVE_T + " " + P.TURN_T : "failed") + "\n" + s + "\n").getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) { }
-        System.out.println("  " + s); return s;
+        try { Files.write(mark.toPath(), (id + "=" + (s.startsWith("OK") ? P.DRIVE_T + " " + P.TURN_T : "failed") + "\n" + s + "\n" + tu + "\n").getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) { }
+        s = tu.isEmpty() ? s : s + "\n" + tu; System.out.println("  " + s.replace("\n", "\n  ")); return s;
     }
     /** Do the numbers in use come from a log? */
     static boolean used(File home) { try { return new String(Files.readAllBytes(new File(home, "settings/drive_fit.txt").toPath()), StandardCharsets.UTF_8).contains("=" + P.DRIVE_T + " " + P.TURN_T + "\n"); } catch (IOException e) { return false; } }
@@ -57,7 +58,7 @@ public class DriveFit {
             int k = i; double pow = 0, dist = 0; boolean ok = g.v[i] > 7;
             while (k < n - 3 && g.t[k] - g.t[i] < LEN && ok) { double dt = g.t[k + 1] - g.t[k], d = Math.hypot(g.x[k + 1] - g.x[k], g.y[k + 1] - g.y[k]);
                 if (dt > 0.1 || d / dt > 3.5 || Math.abs(g.h[k + 1] - g.h[k]) / dt > 14) ok = false; pow = Math.max(pow, Math.max(Math.abs(g.l[k]), Math.abs(g.r[k]))); dist += d + 0.2 * Math.abs(g.h[k + 1] - g.h[k]); k++; }
-            double all = 0; for (int j = i; j < k; j++) all += (Math.abs(g.l[j]) + Math.abs(g.r[j])) / 2 / (k - i); if (all > 0.45 && dist < 0.10) ok = false;      // strong power, no motion: it pushes against something
+            double all = 0; for (int j = i; j < k; j++) all += (Math.abs(g.l[j]) + Math.abs(g.r[j])) / 2 / (k - i); if (all > 0.45 && dist < 0.10 || dist == 0) ok = false;      // strong power, no motion: it pushes against something. No change at all: a frozen Pinpoint
             if (ok && k < n - 3 && (pow > 0.1 || dist > 0.05)) { Piece p = new Piece(); p.g = g; p.i = i; p.n = k - i; p.vx = slope(g.t, g.x, i); p.vy = slope(g.t, g.y, i); p.w = slope(g.t, g.h, i); if (Math.hypot(p.vx, p.vy) < 3.5) o.add(p); }
             double t0 = g.t[i]; while (i < n - 3 && g.t[i] - t0 < LEN / 2) i++;
         }
@@ -81,21 +82,22 @@ public class DriveFit {
     static final double[] LO = {0, 0.4, 0, 0, 0}, HI = {0.45, 1, 0.12, 6, 6}, STEP = {0.05, 0.1, 0.008, 0.6, 0.4}; static final int N = 5;
     static double cost(List<Piece> ps, double[] q) { double pen = 0; double[] c = q.clone(); for (int i = 0; i < N; i++) { c[i] = Math.max(LO[i], Math.min(HI[i], q[i])); pen += Math.abs(q[i] - c[i]) / STEP[i]; } return err(ps, c) * (1 + 0.1 * pen); }
 
+    static double[] search(List<Piece> ps, double[] s, int n) { double[] x = search(q -> cost(ps, q), s, STEP, HI, n); for (int d = 0; d < N; d++) x[d] = Math.max(LO[d], Math.min(HI[d], x[d])); return x; }
     /** Nelder-Mead. */
-    static double[] search(List<Piece> ps, double[] s, int n) {
-        double[][] x = new double[N + 1][]; double[] f = new double[N + 1]; for (int i = 0; i <= N; i++) { x[i] = s.clone(); if (i > 0) x[i][i - 1] += x[i][i - 1] + STEP[i - 1] > HI[i - 1] ? -STEP[i - 1] : STEP[i - 1]; f[i] = cost(ps, x[i]); }
+    static double[] search(java.util.function.ToDoubleFunction<double[]> cost, double[] s, double[] step, double[] top, int n) {
+        int N = s.length; double[][] x = new double[N + 1][]; double[] f = new double[N + 1]; for (int i = 0; i <= N; i++) { x[i] = s.clone(); if (i > 0) x[i][i - 1] += x[i][i - 1] + step[i - 1] > top[i - 1] ? -step[i - 1] : step[i - 1]; f[i] = cost.applyAsDouble(x[i]); }
         for (int k = 0; k < n; k++) {
             for (int i = 1; i <= N; i++) for (int j = i; j > 0 && f[j] < f[j - 1]; j--) { double t = f[j]; f[j] = f[j - 1]; f[j - 1] = t; double[] u = x[j]; x[j] = x[j - 1]; x[j - 1] = u; }
             double[] c = new double[N]; for (int i = 0; i < N; i++) for (int d = 0; d < N; d++) c[d] += x[i][d] / N;
-            double[] a = mix(c, x[N], -1); double fa = cost(ps, a);
-            if (fa < f[0]) { double[] b = mix(c, x[N], -2); double fb = cost(ps, b); if (fb < fa) { x[N] = b; f[N] = fb; } else { x[N] = a; f[N] = fa; } }
+            double[] a = mix(c, x[N], -1); double fa = cost.applyAsDouble(a);
+            if (fa < f[0]) { double[] b = mix(c, x[N], -2); double fb = cost.applyAsDouble(b); if (fb < fa) { x[N] = b; f[N] = fb; } else { x[N] = a; f[N] = fa; } }
             else if (fa < f[N - 1]) { x[N] = a; f[N] = fa; }
-            else { double[] b = mix(c, x[N], fa < f[N] ? -0.5 : 0.5); double fb = cost(ps, b); if (fb < Math.min(fa, f[N])) { x[N] = b; f[N] = fb; } else for (int i = 1; i <= N; i++) { x[i] = mix(x[0], x[i], 0.5); f[i] = cost(ps, x[i]); } }
+            else { double[] b = mix(c, x[N], fa < f[N] ? -0.5 : 0.5); double fb = cost.applyAsDouble(b); if (fb < Math.min(fa, f[N])) { x[N] = b; f[N] = fb; } else for (int i = 1; i <= N; i++) { x[i] = mix(x[0], x[i], 0.5); f[i] = cost.applyAsDouble(x[i]); } }
         }
-        int b = 0; for (int i = 1; i <= N; i++) if (f[i] < f[b]) b = i; for (int d = 0; d < N; d++) x[b][d] = Math.max(LO[d], Math.min(HI[d], x[b][d])); return x[b];
+        int b = 0; for (int i = 1; i <= N; i++) if (f[i] < f[b]) b = i; return x[b];
     }
-    static double[] mix(double[] c, double[] x, double k) { double[] o = new double[N]; for (int i = 0; i < N; i++) o[i] = c[i] + k * (x[i] - c[i]); return o; }
-    static List<Piece> some(List<Piece> p, int n) { if (p.size() <= n) return p; List<Piece> o = new ArrayList<>(); for (int i = 0; i < n; i++) o.add(p.get((int) ((long) i * p.size() / n))); return o; }
+    static double[] mix(double[] c, double[] x, double k) { double[] o = new double[c.length]; for (int i = 0; i < o.length; i++) o[i] = c[i] + k * (x[i] - c[i]); return o; }
+    static <T> List<T> some(List<T> p, int n) { if (p.size() <= n) return p; List<T> o = new ArrayList<>(); for (int i = 0; i < n; i++) o.add(p.get((int) ((long) i * p.size() / n))); return o; }
 
     static String fit(List<File> logs) {
         List<Piece> all = new ArrayList<>(); StringBuilder bad = new StringBuilder(); for (File f : logs) try { all.addAll(cut(read(f))); } catch (Exception e) { bad.append(' ').append(f.getName()).append(": ").append(e.getMessage()).append('.'); }
