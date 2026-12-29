@@ -62,6 +62,8 @@ public class CellVision {
     // The tags are UNDER both CELLS. From the open side of the HIVE the camera sees the raised CELL's tags, and behind
     // them the lowered CELL's tags too (closer than ~90 cm it sees ONLY those: the raised ones are above the picture).
     // The lowered ones are upside down: their IDs count from right to left. That is how we tell them apart.
+    // From BESIDE the HIVE we look along both rows: there nobody can tell (and no ball can go in). Build 21 guessed
+    // there from tx alone and changed the CELL every 0.3 s, because the camera looks up: tx also depends on the range.
 
     /** What one frame says about the RAISED CELL. */
     public static class Cell {
@@ -69,18 +71,29 @@ public class CellVision {
         public final double[] c;               // its center from the turret pivot, {forward, left} mm
         public final boolean fromLowered;      // worked out from the lowered CELL's tags
         public final double[] row;             // direction of the tag row, lowest to highest ID, {forward, left}. null = too rough
-        Cell(int base, int n, double[] c, boolean fromLowered, double[] row) { this.base = base; this.n = n; this.c = c; this.fromLowered = fromLowered; this.row = row; }
+        public final boolean sure;             // false = 1 tag, or seen from the side: this may be the lowered CELL
+        Cell(int base, int n, double[] c, boolean fromLowered, double[] row, boolean sure) { this.base = base; this.n = n; this.c = c; this.fromLowered = fromLowered; this.row = row; this.sure = sure; }
     }
 
     public static double CELL_TO_CELL_MM = 628;        // raised to lowered tag row, on the floor: 2 x 362.6 mm x cos 30 deg
     public static double MIN_ROW_MM = 200;             // row direction from tags closer together than this is too rough
 
-    /** true = these tags are upside down = the LOWERED CELL. 1 tag: can not tell -> false. */
-    public static boolean upsideDown(List<Tag> t) {
+    public static double SIDE_VIEW = 0.26;             // = 75 deg to the side of the CELL: too flat to tell up from down
+
+    /** From where do we see this tag row? -1 = from straight in front of the open side (upright), 0 = from the side, along
+     *  the row, +1 = upside down. 1 tag: 0. Worked out on the floor, so it does not depend on where the turret points. */
+    public static double view(List<Tag> t, double pitchDeg, double scale) {
+        double[] off = {-TAG_OUTER_MM, -TAG_INNER_MM, TAG_INNER_MM, TAG_OUTER_MM};
         Tag lo = null, hi = null;
         for (Tag x : t) { if (lo == null || x.i < lo.i) lo = x; if (hi == null || x.i > hi.i) hi = x; }
-        return lo != hi && hi.tx < lo.tx;              // tx: + = right. Upright = the highest ID is on the right
+        if (lo == hi) return 0;
+        double[] a = floor(lo, pitchDeg, scale), b = floor(hi, pitchDeg, scale);
+        double mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;                   // lens -> middle of the row
+        return (mx * (b[1] - a[1]) - my * (b[0] - a[0])) / Math.max(1, Math.hypot(mx, my)) / (off[hi.i] - off[lo.i]);
     }
+
+    /** true = these tags are upside down = the LOWERED CELL. 1 tag or a view from the side: can not tell -> false. */
+    public static boolean upsideDown(List<Tag> t) { return view(t, Calib.CAM_PITCH_DEG, Calib.DIST_SCALE) > SIDE_VIEW; }
 
     /** The raised CELL of our HIVE (pair = its two base ids), or null. known = the CELL we aim at now, -1 = none. */
     public static Cell raised(LLResult r, int known, double pitchDeg, double scale, int... pair) {
@@ -88,17 +101,17 @@ public class CellVision {
         for (int k = 0; k < 2; k++) {
             List<Tag> t = cluster(r, pair[k]);
             if (t.isEmpty()) continue;
-            double[] c = center(t, pitchDeg, scale);
-            if (t.size() == 1) {                       // 1 tag: up or down? Only sure if we aim at this CELL already
-                if (pair[k] == known || known < 0 && one == null) one = new Cell(pair[k], 1, c, false, null);
+            double[] c = center(t, pitchDeg, scale), row = row(t, pitchDeg, scale);
+            double v = view(t, pitchDeg, scale);
+            if (Math.abs(v) < SIDE_VIEW) {             // up or down? Can not tell: it only counts for the CELL we aim at already
+                if (pair[k] == known || known < 0 && one == null) one = new Cell(pair[k], t.size(), c, false, null, false);
                 continue;
             }
-            double[] row = row(t, pitchDeg, scale);
-            if (!upsideDown(t)) return new Cell(pair[k], t.size(), c, false, row[2] < MIN_ROW_MM ? null : row);
+            if (v < 0) return new Cell(pair[k], t.size(), c, false, row[2] < MIN_ROW_MM ? null : row, true);
             if (row[2] >= MIN_ROW_MM) {
                 double nx = -row[1], ny = row[0];      // across the row, toward us: there is the raised CELL
                 if (nx * c[0] + ny * c[1] > 0) { nx = -nx; ny = -ny; }
-                low = new Cell(pair[1 - k], t.size(), new double[]{c[0] + nx * CELL_TO_CELL_MM, c[1] + ny * CELL_TO_CELL_MM}, true, null);
+                low = new Cell(pair[1 - k], t.size(), new double[]{c[0] + nx * CELL_TO_CELL_MM, c[1] + ny * CELL_TO_CELL_MM}, true, null, true);
             }
         }
         return low != null ? low : one;
