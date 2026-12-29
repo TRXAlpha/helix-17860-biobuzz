@@ -370,6 +370,7 @@ public class Sim {
         double ms = P.LOOP_MS * (0.85 + 0.35 * rnd.nextDouble()) + (rnd.nextDouble() < 0.004 ? 25 : 0); nextLoop = World.t + ms / 1000; loopMs += 0.05 * (ms - loopMs);
         try {
             World.omega = ph.rw;
+            World.running = op; World.sdkPads();
             if (World.t < initUntil && !started) op.init_loop(); else { if (!started) { started = true; op.start(); } op.loop(); }
             World.tele.flush(); if (op != null && op.stopRequested) endOp();
         } catch (Throwable e) { crash(e); }

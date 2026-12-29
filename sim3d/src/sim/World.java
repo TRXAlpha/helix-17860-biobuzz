@@ -40,7 +40,7 @@ public class World {
     public static void flyMove(double dt) { flyPos += fly * dt; if (t >= flyNext - 1e-6 || flyNext > t + 1) { flyNext = Math.abs(flyNext - t) < 0.005 ? flyNext + 0.01 : t + 0.01; flyTicks[++flyK & 7] = flyPos; } }
     static double hubSpeed(double phase) { return (Math.floor(flyTicks[flyK & 7] + phase) - Math.floor(flyTicks[flyK - 5 & 7] + phase)) / 0.05; }
     static final Map<String, Object> dev = new HashMap<>();
-    public static final VoltageSensor battery = () -> vbat + rnd.nextGaussian() * 0.02;
+    public static final VoltageSensor battery = () -> volts() + rnd.nextGaussian() * 0.02;
     public static final Set<String> missing = new TreeSet<>();     // names the code asked for that this robot does not have
     static {
         for (String n : new String[]{"stanga", "dreapta", "intake", "stagiu", "turret", "turelaD", "turelaS"}) dev.put(n, new Motor(n));
@@ -79,7 +79,12 @@ public class World {
     public static double hubYaw() { return lh + rnd.nextGaussian() * 0.0005; }
     private static double dh0 = Double.NaN, dx0, dy0, px0, py0;
     public static boolean frozen() { return freezeAt > 0 && t > freezeAt; }
-    public static void odoRead() { if (freezeAt < 0 && sim3d.P.ODO_FREEZE_MIN > 0 && soon(t - tOdo, sim3d.P.ODO_FREEZE_MIN * 60)) freezeAt = t; if (freezeAt > 0 && freezeKind < 0) freezeKind = trouble.nextInt(3);
+    /** The real SDK copies the controller into the OpMode's gamepad1 again and again, also in the middle of loop(). An OpMode that puts its own Gamepad there loses it. */
+    public static com.qualcomm.robotcore.eventloop.opmode.OpMode running;
+    public static void sdkPads() { if (running == null || running.gamepad1 == pad || running.gamepad1 == null) return;
+        try { for (java.lang.reflect.Field f : Gamepad.class.getFields()) f.set(running.gamepad1, f.get(pad)); } catch (IllegalAccessException e) { throw new RuntimeException(e); } }
+    public static double volts() { if (Math.random() < 0.5) sdkPads(); return vbat; }
+    public static void odoRead() { sdkPads(); if (freezeAt < 0 && sim3d.P.ODO_FREEZE_MIN > 0 && soon(t - tOdo, sim3d.P.ODO_FREEZE_MIN * 60)) freezeAt = t; if (freezeAt > 0 && freezeKind < 0) freezeKind = trouble.nextInt(3);
         if (frozen() && freezeKind == 4) { rx = -68345; ry = 60697; rh = 0.05; tOdo = t; ODO_BAD_READ = true; return; }     // 29 Dec: the same garbage + FAULT in every read
         if (frozen() && freezeKind == 3) {      // 29 Dec: the heading stays where it was, X and Y are counted along it. READY
             if (Double.isNaN(dh0)) { dh0 = h; dx0 = px0 = x; dy0 = py0 = y; }

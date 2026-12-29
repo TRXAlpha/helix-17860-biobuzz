@@ -42,7 +42,6 @@ public abstract class AutoAudience extends TeleopLite {
 
     @Override
     public void start() {
-        gamepad1 = pad;
         super.start();
         double[] c = toStart(CELL_X, CELL_Y);
         aimAt(c[0], c[1]);
@@ -52,7 +51,6 @@ public abstract class AutoAudience extends TeleopLite {
 
     @Override
     public void loop() {
-        gamepad1 = pad;                                               // the real controller does nothing here
         double t = time.seconds(), dt = Math.max(1e-3, t - lastT);
         lastT = t;
         pad.left_stick_y = pad.right_stick_x = pad.right_trigger = 0;
@@ -164,6 +162,9 @@ public abstract class AutoAudience extends TeleopLite {
         double c = Math.cos(Math.toRadians(START_H)), k = Math.sin(Math.toRadians(START_H)), dx = x - START_X, dy = y - START_Y;
         return new double[]{dx * c + dy * k, dy * c - dx * k};
     }
+
+    @Override
+    Gamepad sticks() { return pad; }
 
     private void say(String s) { what = s; }
 

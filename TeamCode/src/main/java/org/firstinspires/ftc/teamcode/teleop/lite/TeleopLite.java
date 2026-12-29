@@ -14,7 +14,7 @@ import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.*;
 
 /*
- * TELEOP LITE, build 29. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
+ * TELEOP LITE, build 30. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
  *
  * HOW IT AIMS, every loop:
  *   1. Camera picture -> center of the RAISED CELL as a point on the field (with the pose from when the picture was taken).
@@ -139,7 +139,7 @@ public abstract class TeleopLite extends OpMode {
         fw.setOn(true);
         presses();                                   // buttons held from INIT do not count
         clock.reset();
-        MatchLog.NOTE = "build 29 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM + " HUB_GYRO=" + pose.hubNote().split(":")[0].replace(' ', '_')
+        MatchLog.NOTE = "build 30 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM + " HUB_GYRO=" + pose.hubNote().split(":")[0].replace(' ', '_')
                 + " FRONT=" + Calib.V_FRONT + " RIGHT=" + Calib.V_RIGHT + " BACK=" + Calib.V_BACK;
         log = new MatchLog(red() ? "lite_red" : "lite_blue", LOG_COLUMNS);
     }
@@ -153,14 +153,14 @@ public abstract class TeleopLite extends OpMode {
         double volts = power.read();
 
         // ---------- drive ----------
-        double fwd = gamepad1.left_stick_y, spin = -gamepad1.right_stick_x, m = Math.max(1, Math.abs(fwd) + Math.abs(spin));
+        double fwd = sticks().left_stick_y, spin = -sticks().right_stick_x, m = Math.max(1, Math.abs(fwd) + Math.abs(spin));
         double[] d = power.drive((fwd + spin) / m, (fwd - spin) / m, dt);
         stanga.setPower(d[0]);
         dreapta.setPower(d[1]);
 
         // ---------- buttons ----------
         boolean[] press = presses();
-        boolean r2 = gamepad1.right_trigger > 0.5, l2 = gamepad1.left_trigger > 0.5, l1 = gamepad1.left_bumper;
+        boolean r2 = sticks().right_trigger > 0.5, l2 = sticks().left_trigger > 0.5, l1 = sticks().left_bumper;
         if (press[0] && fixed) fixed = false;                                // Touchpad: back to AIM from every spot
         else if (press[0] || press[1]) setFixed("FRONT", Calib.V_FRONT);     // the same D-pad button again: back to AIM too
         if (press[2]) setFixed("BACK", Calib.V_BACK);
@@ -169,7 +169,7 @@ public abstract class TeleopLite extends OpMode {
         if (press[5]) fw.setOn(!fw.isOn());
         if (press[6]) autoFire = !autoFire;
         if (press[7]) frozen = !frozen;
-        if (gamepad1.share) {
+        if (sticks().share) {
             forget();
             turret.restUntil = 0;
             turret.rest = 500;
@@ -215,7 +215,7 @@ public abstract class TeleopLite extends OpMode {
         feeding = feed;
 
         // ---------- intake + stagiu ----------
-        double in = gamepad1.circle ? -1 : feed || l1 ? 1 : 0, st = gamepad1.circle ? -1 : feed || l2 ? 1 : 0;
+        double in = sticks().circle ? -1 : feed || l1 ? 1 : 0, st = sticks().circle ? -1 : feed || l2 ? 1 : 0;
         intake.setPower(in);
         stagiu.setPower(st);
 
@@ -223,11 +223,11 @@ public abstract class TeleopLite extends OpMode {
         boolean resting = now < turret.restUntil;
         String turretOff = turret.restUntil > 1e11 ? "OFF: WRONG WAY (motor or pot wires?). Share = try again"
                 : "OFF: stuck. Rests, then tries again (Share = now)";
-        boolean[] b = {gamepad1.touchpad, gamepad1.dpad_up, gamepad1.dpad_down, gamepad1.dpad_left, gamepad1.dpad_right, gamepad1.square,
-                gamepad1.triangle, gamepad1.right_bumper, gamepad1.share, gamepad1.circle, l1, gamepad1.cross};
+        boolean[] b = {sticks().touchpad, sticks().dpad_up, sticks().dpad_down, sticks().dpad_left, sticks().dpad_right, sticks().square,
+                sticks().triangle, sticks().right_bumper, sticks().share, sticks().circle, l1, sticks().cross};
         boolean[] f = {fw.isOn(), frozen, fixed, haveAim, aimed, fw.isAtSpeed(), saturated, feed, autoFire, turret.bad == 0, resting,
                 pose.fault, pose.frozen, turret.holds, sure, searching};
-        log.row(now, dt, volts, gamepad1.left_stick_y, gamepad1.right_stick_x, gamepad1.left_trigger, gamepad1.right_trigger, bits(b),
+        log.row(now, dt, volts, sticks().left_stick_y, sticks().right_stick_x, sticks().left_trigger, sticks().right_trigger, bits(b),
                 pose.raw[0], pose.raw[1], pose.raw[2], turret.volts, turret.deg, target, rate, err, p, d[0], d[1], fw.getVelD(), fw.getVelS(),
                 fw.getTarget(), fw.getPower(), in, st, picture ? 1 : 0, camAge, tags, camF, camL, fx, fy, me[3], me[4], bits(f), cellBase, trim,
                 pose.head, pose.hubHead, pose.onHub ? 1 : 0);
@@ -336,6 +336,7 @@ public abstract class TeleopLite extends OpMode {
     private void learnTrim(double... pq) {
         for (int i = 0; i < 4; i++) mean[i] += 0.02 * (pq[i] - mean[i]);
         double ax = mean[0] - pq[0], ay = mean[1] - pq[1], bx = pq[2] - mean[2], by = pq[3] - mean[3];
+        if (Math.hypot(ax, ay) < 50) return;                                 // it stands: only noise (29 Dec: 12 -> 28 deg in 4 s without a move)
         trimCos += ax * bx + ay * by;
         trimSin += bx * ay - by * ax;
         double k = Math.min(1, TRIM_MEMORY / Math.max(1, Math.hypot(trimCos, trimSin)));  // old moves fade out: the gear can slip again
@@ -365,6 +366,9 @@ public abstract class TeleopLite extends OpMode {
         fy = y;
         haveAim = true;
     }
+
+    /** Who drives. AUTO gives its own sticks: the SDK overwrites gamepad1 with the real controller all the time (29 Dec: the auto lost half of its power). */
+    Gamepad sticks() { return gamepad1; }
 
     void moreTelemetry() { }                          // AUTO adds its own lines
 
@@ -434,8 +438,8 @@ public abstract class TeleopLite extends OpMode {
 
     /** Pressed this loop: touchpad, up, down, left, right, square, triangle, R1. */
     private boolean[] presses() {
-        boolean[] b = {gamepad1.touchpad, gamepad1.dpad_up, gamepad1.dpad_down, gamepad1.dpad_left, gamepad1.dpad_right, gamepad1.square,
-                gamepad1.triangle, gamepad1.right_bumper}, e = new boolean[b.length];
+        boolean[] b = {sticks().touchpad, sticks().dpad_up, sticks().dpad_down, sticks().dpad_left, sticks().dpad_right, sticks().square,
+                sticks().triangle, sticks().right_bumper}, e = new boolean[b.length];
         for (int i = 0; i < b.length; i++) { e[i] = b[i] && !was[i]; was[i] = b[i]; }
         return e;
     }
