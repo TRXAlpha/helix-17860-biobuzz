@@ -72,7 +72,11 @@ public class World {
     public static void odoReset() { x = y = h = rx = ry = rh = 0; }
     public static void odoSet(double X, double Y, double H) { x = rx = X; y = ry = Y; h = rh = H; }
     public static boolean frozen() { return freezeAt > 0 && t > freezeAt; }
-    public static void odoRead() { if (freezeAt < 0 && sim3d.P.ODO_FREEZE_MIN > 0 && soon(t - tOdo, sim3d.P.ODO_FREEZE_MIN * 60)) freezeAt = t; if (frozen()) { tOdo = t; ODO_BAD_READ = false; return; } rx = x + rnd.nextGaussian() * 0.1; ry = y + rnd.nextGaussian() * 0.1; rh = h + rnd.nextGaussian() * 0.0002;
+    public static void odoRead() { if (freezeAt < 0 && sim3d.P.ODO_FREEZE_MIN > 0 && soon(t - tOdo, sim3d.P.ODO_FREEZE_MIN * 60)) freezeAt = t; if (freezeAt > 0 && freezeKind < 0) freezeKind = trouble.nextInt(3);
+        if (frozen() && freezeKind == 0) { tOdo = t; ODO_BAD_READ = false; return; }      // nothing changes any more
+        if (!frozen() || freezeKind > 1 && rx != -8743) rx = Math.round(x * 13.26) / 13.26;     // the pods count steps: no noise while the robot stands
+        if (!frozen()) ry = Math.round(y * 13.26) / 13.26; else if (freezeKind > 1) ry = -8743;       // 21 Dec: Y stuck at -8743 mm for 20 minutes, later X too. The heading still worked
+        rh = h + rnd.nextGaussian() * sim3d.P.HEAD_NOISE;
         double dt = t - tOdo; tOdo = t; ODO_BAD_READ = false;      // a bad read: X, Y or the heading is 0 or garbage for one loop. The driver flags about half of them
         if (soon(dt, sim3d.P.ODO_BAD_S)) { badPoses++; ODO_BAD_READ = trouble.nextBoolean(); int k = trouble.nextInt(3); double g = trouble.nextBoolean() ? 0 : trouble.nextGaussian(); if (k == 0) rx = g * 4000; else if (k == 1) ry = g * 4000; else rh = g * 2; } }
     public static Pose2D odoPose() { return new Pose2D(rx, ry, wrap(rh)); }
@@ -81,7 +85,8 @@ public class World {
 
     /** All motors off, like the hub does when an OpMode ends. */
     public static void motorsOff() { for (Object o : dev.values()) if (o instanceof Motor) { Motor m = (Motor) o; m.power = 0; } }
-    public static void newOpMode() { freezeAt = -1; for (Object o : dev.values()) if (o instanceof Motor) { Motor m = (Motor) o; m.power = 0; m.dir = DcMotorSimple.Direction.FORWARD; m.zpb = DcMotor.ZeroPowerBehavior.BRAKE; } missing.clear(); tele = new Tele(); }
+    public static int freezeKind = -1;                             // 0 = all, 1 = X and Y, 2 = Y at -8743
+    public static void newOpMode() { freezeAt = -1; freezeKind = -1; for (Object o : dev.values()) if (o instanceof Motor) { Motor m = (Motor) o; m.power = 0; m.dir = DcMotorSimple.Direction.FORWARD; m.zpb = DcMotor.ZeroPowerBehavior.BRAKE; } missing.clear(); tele = new Tele(); }
 
     public static class Tele implements Telemetry {
         public List<String> shown = new ArrayList<>(); private List<String> cur = new ArrayList<>();

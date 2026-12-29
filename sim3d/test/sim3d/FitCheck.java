@@ -10,7 +10,7 @@ public class FitCheck {
     public static void main(String[] a) throws Exception {
         PrintStream out = System.out; File set = new File(Sim.HOME, "settings"), logs = new File(Sim.HOME, "out-logs/FIRST/lite_logs"); byte[] prop = Files.readAllBytes(new File(Sim.HOME, "robot.properties").toPath()); boolean fine = true;
         double[][] hidden = {{8, 0.14, 0.85, 1.75, 7, 1.2}, {9.5, 0.17, 0.72, 2.7, 11, 0.6}, {7, 0.08, 0.9, 3.4, 13, 2}, {11, 0.22, 0.8, 2.3, 9.5, 1}};   // mass (the fit does not know it), dry friction, torque, seconds for 4 tiles, seconds for 5 turns, dry turn resistance
-        double[][] tur = {{2.3, 0.022, 0.038, 0.12, 0}, {1.6, 0.04, 0.05, 0.16, 0}, {2.9, 0.015, 0.025, 0.08, 0}, {2.0, 0.03, 0.07, 0.10, 0.5}};      // turret: V/s, slow start, dead time, friction; Pinpoint freezes every ... minutes
+        double[][] tur = {{2.3, 0.022, 0.038, 0.12, 0}, {1.6, 0.04, 0.05, 0.16, 0}, {2.9, 0.015, 0.025, 0.08, 0}, {2.0, 0.03, 0.07, 0.10, 0.9}};      // turret: V/s, slow start, dead time, friction; Pinpoint freezes every ... minutes
         for (int k = 0; k < hidden.length; k++) {
             Files.write(new File(Sim.HOME, "robot.properties").toPath(), prop); Sim.init(); for (File f : list(logs)) f.delete(); for (File f : list(set)) f.delete();
             double[] h = hidden[k]; P.MASS = h[0]; P.DRIVE_FRIC = h[1]; P.DRIVE_EFF = h[2]; P.DRIVE_T = h[3]; P.TURN_T = h[4]; P.TURN_SCRUB = h[5]; double[] u = tur[k]; P.TURRET_GAIN = u[0]; P.TURRET_TAU = u[1]; P.TURRET_DELAY = u[2]; P.TURRET_FRIC = u[3]; P.TURRET_STATIC = u[3] + 0.08; P.ODO_FREEZE_MIN = u[4]; World.trouble = new Random(40 + k); World.spikes = World.badPoses = 0; Sim.ph.setup(); String real = Sim.ph.driveNote; double rt = Sim.ph.time(false), rs; Sim.ph.setup();

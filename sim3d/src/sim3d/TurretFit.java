@@ -34,12 +34,12 @@ public class TurretFit {
     static boolean spike(Log g, int i) { double[] b = {g.pot[i - 3], g.pot[i - 2], g.pot[i + 2], g.pot[i + 3]}; Arrays.sort(b); double m = (b[1] + b[2]) / 2; return b[2] - b[1] < 0.03 && Math.abs(g.pot[i] - m) > 0.05 + (b[2] - b[1]); }
     static boolean wild(Log g, int i) { double dt = Math.max(0.005, g.t[i] - g.t[i - 1]); return Math.hypot(g.x[i] - g.x[i - 1], g.y[i] - g.y[i - 1]) / dt > 4000 || Math.abs(Math.IEEEremainder(g.h[i] - g.h[i - 1], 2 * Math.PI)) / dt > 14; }
     static void count(Log g, Count c) {
-        double d = 0; int m = 0, last = -9, lastBad = -9; double since = g.n > 0 ? g.t[0] : 0; boolean in = false;
+        double d = 0; int m = 0, last = -9, lastBad = -9; boolean[] no = DriveFit.stuck(g.t, g.x, g.y, g.h, g.dl, g.dr); double since = g.n > 0 ? g.t[0] : 0; boolean in = false;
         for (int i = 3; i < g.n - 3; i++) {
             double dt = g.t[i] - g.t[i - 1]; if (dt < 0.3) { d += dt; m++; }
             if (spike(g, i)) { if (i - last > 3) c.spikes++; last = i; }
             if (wild(g, i)) { if (i - lastBad > 3) c.bad++; lastBad = i; }
-            boolean same = g.x[i] == g.x[i - 1] && g.y[i] == g.y[i - 1] && g.h[i] == g.h[i - 1], push = Math.max(Math.abs(g.dl[i]), Math.abs(g.dr[i])) > 0.35;
+            boolean same = no[i] || g.x[i] == g.x[i - 1] && g.y[i] == g.y[i - 1] && g.h[i] == g.h[i - 1], push = Math.max(Math.abs(g.dl[i]), Math.abs(g.dr[i])) > 0.35;
             if (!same || !push && !in) { since = g.t[i]; in = false; } else if (g.t[i] - since > 0.5) { if (!in) c.frozen++; in = true; c.frozenSec += dt; }
             if (!Double.isNaN(g.trim[i]) && g.trim[i] != 0) c.trim = g.trim[i];
         }

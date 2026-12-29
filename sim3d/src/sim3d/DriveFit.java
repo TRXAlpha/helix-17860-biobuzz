@@ -52,13 +52,18 @@ public class DriveFit {
     }
     static double slope(double[] t, double[] a, int i) { double mt = 0, ma = 0, p = 0, q = 0; for (int k = i - 2; k <= i + 2; k++) { mt += t[k] / 5; ma += a[k] / 5; } for (int k = i - 2; k <= i + 2; k++) { p += (t[k] - mt) * (a[k] - ma); q += (t[k] - mt) * (t[k] - mt); } return p / q; }
 
+    /** Rows where X or Y is stuck although the motors pushed the robot along that axis (21 Dec: Y stuck at -8743 mm for 20 minutes, the heading worked). A short push at a wall does not count. */
+    static boolean[] stuck(double[] t, double[] x, double[] y, double[] h, double[] l, double[] r) {
+        int n = t.length; boolean[] o = new boolean[n];
+        for (int k = 0; k < 2; k++) { double[] a = k == 0 ? x : y; for (int i = 0; i < n; ) { double push = 0; int j = i; for (; j + 1 < n && a[j + 1] == a[i]; j++) push += Math.abs(l[j] + r[j]) / 2 * Math.abs(k == 0 ? Math.cos(h[j]) : Math.sin(h[j])) * Math.min(0.1, t[j + 1] - t[j]); if (push > 3) for (int m = i; m <= j; m++) o[m] = true; i = j + 1; } }
+        return o; }
     static List<Piece> cut(Log g) {
-        List<Piece> o = new ArrayList<>(); int n = g.t.length;
+        List<Piece> o = new ArrayList<>(); int n = g.t.length; boolean[] no = stuck(g.t, g.x, g.y, g.h, g.l, g.r);
         for (int i = 2; i < n - 3; ) {
             int k = i; double pow = 0, dist = 0; boolean ok = g.v[i] > 7;
             while (k < n - 3 && g.t[k] - g.t[i] < LEN && ok) { double dt = g.t[k + 1] - g.t[k], d = Math.hypot(g.x[k + 1] - g.x[k], g.y[k + 1] - g.y[k]);
                 if (dt > 0.1 || d / dt > 3.5 || Math.abs(g.h[k + 1] - g.h[k]) / dt > 14) ok = false; pow = Math.max(pow, Math.max(Math.abs(g.l[k]), Math.abs(g.r[k]))); dist += d + 0.2 * Math.abs(g.h[k + 1] - g.h[k]); k++; }
-            double all = 0; for (int j = i; j < k; j++) all += (Math.abs(g.l[j]) + Math.abs(g.r[j])) / 2 / (k - i); if (all > 0.45 && dist < 0.10 || dist == 0) ok = false;      // strong power, no motion: it pushes against something. No change at all: a frozen Pinpoint
+            double all = 0; for (int j = i; j < k; j++) all += (Math.abs(g.l[j]) + Math.abs(g.r[j])) / 2 / (k - i); if (all > 0.45 && dist < 0.10 || dist == 0 || no[i] || no[k]) ok = false;      // strong power, no motion: it pushes against something. No change at all: a frozen Pinpoint
             if (ok && k < n - 3 && (pow > 0.1 || dist > 0.05)) { Piece p = new Piece(); p.g = g; p.i = i; p.n = k - i; p.vx = slope(g.t, g.x, i); p.vy = slope(g.t, g.y, i); p.w = slope(g.t, g.h, i); if (Math.hypot(p.vx, p.vy) < 3.5) o.add(p); }
             double t0 = g.t[i]; while (i < n - 3 && g.t[i] - t0 < LEN / 2) i++;
         }

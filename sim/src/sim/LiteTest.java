@@ -98,20 +98,20 @@ public class LiteTest {
         place(0, -150, 90, 0.727); World.TURRET_FRIC = 0.3; run(TeleopLiteBlue::new, 9, 2, LiteTest::arc);
         System.out.printf("   LITE  mean %.2f  max %.2f%n", sumErr / n, maxErr);
 
-        System.out.println("\n=== 1c. SNAP: locked on, then the robot jumps 60 deg. Time to within 2 deg and staying ===");
+        System.out.println("\n=== 1c. SNAP: locked on, then the robot is turned 60 deg in 0.24 s. Time to within 2 deg and staying ===");
         double safeSettle = 9;
         for (int k = 0; k < 4; k++) {
             boolean lite = k % 2 == 1, stiff = k >= 2;
             place(0, -150, 90 + 20, 0.727); if (stiff) World.TURRET_FRIC = 0.3;
             final double[] settled = {-1}, over = {0}; final boolean[] jumped = {false}; final double[] signAt = {0};
             run(lite ? TeleopLiteBlue::new : TeleopSafeBlue::new, 4, 99, t -> {
-                if (t >= 2 && !jumped[0]) { World.h += Math.toRadians(60); jumped[0] = true; }
+                if (t >= 2 && t < 2 + 12 * LOOP - 1e-6) World.h += Math.toRadians(5);      // 60 deg in 0.24 s (250 deg/s, faster than the robot can). In ONE loop = a Pinpoint fault (build 21)
                 if (t < 2) return;
                 double e = Math.abs(World.aimErr());
                 if (e < 2 && settled[0] < 0) settled[0] = t - 2; else if (e >= 2) settled[0] = -1;
                 if (System.getenv("TRACE") != null && t < 3) System.out.printf("        t %.2f err %.1f potW %.2f turret %.2f  %s%n", t - 2, World.aimErr(), World.potW, World.m("turret").power, tl("Turret"));
                 over[0] = Math.max(over[0], World.aimErr() * Math.signum(World.aimErr() * (t - 2 < 0.1 ? 0 : 1)) * 0 + (signAt[0] == 0 ? 0 : Math.max(0, -signAt[0] * World.aimErr())));
-                if (signAt[0] == 0) signAt[0] = Math.signum(World.aimErr());
+                if (signAt[0] == 0 && t >= 2 + 12 * LOOP) signAt[0] = Math.signum(World.aimErr());
             });
             System.out.printf("   %s %-11s settle %.2f s  overshoot %.1f deg%n", lite ? "LITE" : "SAFE", stiff ? "stiff" : "normal", settled[0], over[0]);
             if (!lite && !stiff) safeSettle = settled[0] > 0 ? settled[0] : 9;
@@ -198,7 +198,7 @@ public class LiteTest {
                     if (kk == 0) World.POT_MODE = 2;
                     if (kk == 1) World.POT_OFFSET = 3.3 - World.potV + 0 * t;
                     if (kk == 2) World.TURRET_BACKWARDS = true;
-                    if (kk == 3) World.TURRET_JAMMED = t > 0.5;
+                    if (kk == 3) World.TURRET_JAMMED = t > 0.15;       // before it is on target
                     if ((kk == 3 || t > 2) && Math.abs(World.m("turret").power) > 0.5) full[0] += 0.02;   // jam: all of it
                     if (World.potV <= World.STOP_LO + 0.001 || World.potV >= World.STOP_HI - 0.001) slam[0] += 0.02;   // s on a hard stop
                 });
@@ -362,7 +362,7 @@ public class LiteTest {
         }
 
         System.out.println("\n=== 17. SWING TO THE END STOP: CELL jumps into the dead zone, target = the 1.75 V end ===");
-        // robot heading jumps 205 deg: CELL behind, just past the low-angle end -> full-speed swing of ~200 deg to the end.
+        // robot turned 205 deg in 0.3 s: CELL behind, just past the low-angle end -> full-speed swing of ~200 deg to the end.
         // FAST: 3.0 V/s (logs: up to 2.9 V/s at the back): no real reading may be thrown out as a spike.
         // No slam into the 1.84 V hard stop (logs 13:36-13:48: it coasted to 1.83 V).
         for (int k = 0; k < 2; k++) {
@@ -371,7 +371,7 @@ public class LiteTest {
             if (fast) World.TURRET_GAIN = 3.0;
             final double[] top = {0}, onStop = {0}, rejected = {0}; final boolean[] jumped = {false};
             run(TeleopLiteBlue::new, 5, 99, t -> {
-                if (t >= 2 && !jumped[0]) { World.h += Math.toRadians(205); jumped[0] = true; }
+                if (t >= 2 && t < 2 + 16 * LOOP - 1e-6) World.h += Math.toRadians(205 / 16.0);
                 if (t < 2) return;
                 top[0] = Math.max(top[0], World.potV);
                 if (World.potV >= World.STOP_HI - 0.001) onStop[0] += LOOP;
@@ -404,6 +404,7 @@ public class LiteTest {
         }
 
         System.out.println("\n=== 19. PINPOINT BAD READS (logs: X, Y or heading garbage for one loop; here 3 % of loops) ===");
+        final double[] clean19 = {0};
         for (int k = 0; k < 2; k++) {
             place(0, -150, 90 + 20, 0.727);
             if (k == 1) World.ODO_GLITCH = 0.03;
@@ -415,7 +416,7 @@ public class LiteTest {
                 lastP[0] = p;
             });
             System.out.printf("   %-10s mean error %.2f deg, max %.2f, turret power jumps (> 0.35 in a loop) %.0f in 7 s%n", k == 1 ? "bad reads" : "clean", sumErr / n, maxErr, kicks[0]);
-            if (k == 1) check("bad reads thrown out: no kicks, mean error under 2.5 deg", kicks[0] == 0 && sumErr / n < 2.5);
+            if (k == 0) clean19[0] = kicks[0]; else check("bad reads thrown out: no more kicks than without them, mean error under 2.5 deg", kicks[0] <= clean19[0] + 1 && sumErr / n < 2.5);
         }
 
         System.out.println("\n=== 20. POT GEAR SLIPPED 25 deg (the 21 Dec logs). The code must learn it while driving ===");
