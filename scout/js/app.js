@@ -6,14 +6,15 @@ import { forMatch, forSeason } from './advice.js';
 import { answers, pickOdds } from './forecast.js';
 import { LEVELS, TOP, hasMatches } from './rules.js';
 import { worth } from './model.js';
-import { html, pc, nth, sign, clock, date, comb, ranks, range, history, honesty, tips, logo, ICON } from './ui.js';
+import { html, pc, nth, sign, clock, date, comb, ranks, range, history, honesty, runChart, tips, logo, ICON } from './ui.js';
 import { ASK, FOULS, count, counted, summary, clean } from './sheet.js';
+import * as P from './practice.js';
 import { Room, b64, un64, newSecret, isSecret } from './room.js';
 import { get, set, recall, remember, answer } from './store.js';
 
 const url = new URL(location), $ = q => document.querySelector(q), today = () => Date.now() / 864e5, isoDay = () => new Date().toLocaleDateString('sv');
 const S = { team: +url.searchParams.get('team') || get('team', 0), code: url.searchParams.get('event') || null, at: url.searchParams.has('at') ? +url.searchParams.get('at') : null,
-  notes: get('notes', {}), watch: get('watch', {}), eyes: get('eyes', {}), sheets: get('sheets', {}), seat: get('seat', null), crew: get('crew', {}), dev: get('dev', ''), taken: get('taken', {}), mine: true, sort: 'worth', E: null, status: 'load' };
+  notes: get('notes', {}), watch: get('watch', {}), eyes: get('eyes', {}), sheets: get('sheets', {}), seat: get('seat', null), crew: get('crew', {}), runs: get('runs', {}), clock: get('clock', null), who: get('who', ''), mode: 'full', dev: get('dev', ''), taken: get('taken', {}), mine: true, sort: 'worth', E: null, status: 'load' };
 if (S.team) set('team', S.team); if (!S.dev) set('dev', S.dev = newSecret().slice(0, 8).replace(/\W/g, 'x'));
 const TAGS = ['Broke down', 'Fast', 'Good driver', 'Strong auto', 'Gets fouls', 'Do not pick'];
 
@@ -132,9 +133,10 @@ function matchPage(id) {
 const SEATS = ['Red 1', 'Red 2', 'Blue 1', 'Blue 2'], robotAt = (m, i) => [...m.red.ts, ...m.blue.ts][i], sheet = (m, t) => S.sheets[S.E.ev]?.[m.id]?.[t];
 const seats = m => [0, 1, 2, 3].map(i => { const t = robotAt(m, i), s = sheet(m, t); return html`<a class="seat ${i < 2 ? 'r' : 'b'} ${s ? 'done' : ''}" href="#/sheet/${m.id}/${t}"><b>${t}</b><small>${s ? `${count(s).in} in of ${count(s).all}` : 'no sheet'}</small></a>`; });
 function scout() {                                          // four scouts, four seats: the app leads each one from robot to robot
-  const { E } = S, L = E.list; if (!L.length) return html`${card('Scouting starts with the schedule', html`<p>The schedule comes out at the event. Then each scout chooses a seat here and counts one robot a match.</p>`)}${roomCard()}`;
+  const { E } = S, L = E.list; if (!L.length) return html`${practiceCard()}${card('Scouting starts with the schedule', html`<p>The schedule comes out at the event. Then each scout chooses a seat here and counts one robot a match.</p>`)}${roomCard()}`;
   const open = L.findIndex(m => !m.played), from = open < 0 ? L.length - 4 : open, cur = S.seat === null ? null : L.slice(Math.max(0, open)).find(m => !m.played && !sheet(m, robotAt(m, S.seat))), done = Object.values(S.sheets[E.ev] || {}).reduce((n, m) => n + Object.keys(m).length, 0);
   return html`${card('Your seat', html`<div class="chips">${SEATS.map((n, i) => html`<button data-do="seat" data-v="${i}" aria-pressed="${S.seat === i}">${n}${crew().some(([d, x]) => d !== S.dev && x.seat === i) ? html`<small> · taken</small>` : ''}</button>`)}</div>${cur ? html`<a class="go big" href="#/sheet/${cur.id}/${robotAt(cur, S.seat)}">Scout ${robotAt(cur, S.seat)} in ${label(cur)}</a>` : html`<p class="fine">${S.seat === null ? 'Four scouts, four seats. Each one follows the same seat in every match.' : 'No open match for this seat.'}</p>`}`, `${done} sheet${done === 1 ? '' : 's'}`)}
+    ${practiceCard()}
     ${roomCard()}
     ${card('Matches', html`${L.slice(S.allSheets ? 0 : Math.max(0, from - 2), S.allSheets ? undefined : from + 5).map(m => html`<h3>${label(m)}${start(m) ? html` <small>${clock(start(m), E.e.timezone)}</small>` : ''}</h3><div class="four">${seats(m)}</div>`)}${!S.allSheets && L.length > 7 && html`<button data-do="allsheets">Show all ${L.length}</button>`}`)}`;
 }
@@ -151,12 +153,12 @@ function roomCard() {
 const sit = () => { if (!room) return; S.crew[S.dev] = { seat: S.seat, at: Date.now() }; keep('crew'); };
 let push; const keep = k => { set(k, S[k]); if (room) { clearTimeout(push); push = setTimeout(() => room?.go(), 1500); } };     // save here, then tell the team
 
-// every thing that we share has a name: s/event/match/team = sheet, w/event/match = who did the work, e/team = what we saw, n/team = note, t/event = picks, c/phone = seat
+// every thing that we share has a name: s/event/match/team = sheet, w/event/match = who did the work, e/team = what we saw, n/team = note, t/event = picks, c/phone = seat, p/run = practice
 function everything() {
   const M = new Map(), add = (k, v) => M.set(k, JSON.stringify(v));
   for (const [ev, L] of Object.entries(S.sheets)) for (const [id, R] of Object.entries(L)) for (const [t, x] of Object.entries(R)) add(`s/${ev}/${id}/${t}`, x);
   for (const [ev, L] of Object.entries(S.watch)) for (const [id, w] of Object.entries(L)) if (Object.keys(w).length) add(`w/${ev}/${id}`, w);
-  for (const [t, x] of Object.entries(S.eyes)) add('e/' + t, x); for (const [t, x] of Object.entries(S.notes)) add('n/' + t, x); for (const [ev, L] of Object.entries(S.taken)) if (L.length) add('t/' + ev, L); if (S.crew[S.dev]) add('c/' + S.dev, S.crew[S.dev]);
+  for (const [t, x] of Object.entries(S.eyes)) add('e/' + t, x); for (const [t, x] of Object.entries(S.notes)) add('n/' + t, x); for (const [ev, L] of Object.entries(S.taken)) if (L.length) add('t/' + ev, L); if (S.crew[S.dev]) add('c/' + S.dev, S.crew[S.dev]); for (const [id, x] of Object.entries(S.runs)) if (id !== S.clock?.id) add('p/' + id, x);
   for (const [d, x] of Object.entries(S.crew)) if (d !== S.dev) add('c/' + d, x); return M;
 }
 const okEvent = ev => /^\w{1,20}$/.test(ev) && ev !== '__proto__', okNumber = n => /^\d{1,9}$/.test(n);
@@ -167,12 +169,13 @@ function put(key, v) {                                      // one thing from a 
   if (kind === 'e' && okNumber(a)) or(S.eyes, a, v && at && Number.isInteger(v.tips) && v.tips >= 0 && v.tips <= 8 && { tips: v.tips, at });
   if (kind === 'n' && okNumber(a)) or(S.notes, a, v && Array.isArray(v.tags) && typeof v.text === 'string' && { tags: TAGS.filter(g => v.tags.includes(g)), text: v.text.slice(0, 500), at });
   if (kind === 't' && okEvent(a)) or(S.taken, a, Array.isArray(v) && v.length <= 8 && v.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isInteger)) && v);
+  if (kind === 'p' && P.okId(a) && a !== S.clock?.id) or(S.runs, a, P.clean(v));
   if (kind === 'c' && /^\w{8}$/.test(a) && a !== S.dev) or(S.crew, a, v && at && { seat: [0, 1, 2, 3].includes(v.seat) ? v.seat : null, at });
 }
 function enter(secret, state) {
   if (room) room.closed = true; if (!state) S.crew = {};
   room = new Room(state || { secret }, { all: everything, put, held: () => S.wrote, save: x => set('room', x), changed: news => {
-    if (news) { for (const k of ['sheets', 'watch', 'eyes', 'notes', 'taken', 'crew']) set(k, S[k]); S.odds = null; if (S.data && S.season) compute(); if (!S.wrote) draw(); }
+    if (news) { for (const k of ['sheets', 'watch', 'eyes', 'notes', 'taken', 'crew', 'runs']) set(k, S[k]); S.odds = null; if (S.data && S.season) compute(); if (!S.wrote) draw(); }
     if (room?.double) { room.double = 0; note('Another phone counts this robot too. Only one sheet can win.'); }
     if ($('#room')) $('#room').textContent = roomLine(); } });
   set('room', room.state); sit(); room.go();
@@ -201,6 +204,46 @@ const tally = c => `Auto ${c.autoIn} of ${c.auto}. Teleop ${c.teleIn} of ${c.tel
 function write(change) {                                    // change the open sheet and save it
   const { m, t } = S.sheet, e = (S.sheets[S.E.ev] ||= {})[m] ||= {}, s = e[t] ||= { log: '' }; change(s); s.at = Date.now(); S.wrote = `s/${S.E.ev}/${m}/${t}`; keep('sheets'); const c = count(s);
   if ($('#in')) { $('#in').textContent = S.auto ? c.autoIn : c.teleIn; $('#miss').textContent = S.auto ? c.auto - c.autoIn : c.tele - c.teleIn; $('#sum').textContent = tally(c); }     // no redraw: a second finger may be down
+}
+
+// ---------------------------------------------------------------- practice: our own robot
+
+const mmss = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`, one = x => x === null ? '–' : x.toFixed(1);
+const keepRun = () => keep('runs');
+function practiceCard() {
+  if (!S.team) return ''; const L = P.ours(S.runs, S.team), t = L.length && P.trend(L).now;
+  return card('Practice: our own robot', html`${L.length ? html`<p>${t.points !== null ? html`<b>${Math.round(t.points)} points</b> and <b>${one(t.tips)} TIPS</b> a run lately.` : `${L.length} run${L.length > 1 ? 's' : ''} so far.`}</p>` : html`<p>Scout yourself. The app has the match clock. You tap each ball. Then it says what costs you the most points.</p>`}<a class="go" href="#/practice">${L.length ? 'Open practice' : 'Start'}</a>`, L.length ? `${L.length} run${L.length > 1 ? 's' : ''}` : '');
+}
+function practice() {
+  const L = P.ours(S.runs, S.team), t = P.trend(L), C = P.costs(L).slice(0, 5), top = Math.max(1, ...C.map(c => c[1] || 0)), h = P.honest(L), F = L.filter(r => r.mode === 'full').slice(0, 20).reverse(), was = (k, f, good) => { const a = t.now[k], b = t.before?.[k]; if (a === null) return ''; const d = b === null || b === undefined ? null : a - b; return html`<small class="${d && Math.sign(d) === good ? 'hit' : ''}">${d === null ? '' : f(b) === f(a) ? 'same as before' : `before: ${f(b)}`}</small>`; }, box = (n, k, f, good) => html`<div><small>${n}</small><b>${t.now[k] === null ? '–' : f(t.now[k])}</b>${was(k, f, good)}</div>`;
+  return html`<button class="backlink" data-do="back">${ICON.back} Back</button><h1>Practice</h1><p class="lead">Team ${S.team}, alone on the field. One person drives, one person taps.</p>
+    ${S.clock ? card('A run is going on', html`<a class="go big" href="#/run/${S.clock.id}">Back to the run</a>`) : card('New run', html`<div class="chips">${Object.entries(P.MODES).map(([k, [n]]) => html`<button data-do="mode" data-v="${k}" aria-pressed="${S.mode === k}">${n}</button>`)}</div><p class="fine">${P.MODES[S.mode][1]}. Press start together with the Driver Station.</p><button class="go wide" data-do="begin">Start the clock</button>`, room ? 'shared with your team room' : 'saved on this phone')}
+    ${C.length ? card('Fix this first', html`<ul class="bars">${C.map(([w, p, why]) => html`<li><span>${w} <small>${why}</small></span><i style="width:${p ? Math.max(1, 62 * p / top) : 0}%"></i><b>${p ? `+${p.toFixed(1)}` : '?'}</b></li>`)}</ul><p class="fine">About so many points a match, from your last ${Math.min(10, L.filter(r => r.mode !== 'drill').length)} runs. One ball in = 2.5 points, because 8 POLLEN make one TIP. ?: the runs do not show the points yet.</p>`, 'points a match') : ''}
+    ${L.length ? card('Your last runs', html`<div class="tiles">${box('Points', 'points', x => Math.round(x), 1)}${box('TIPS', 'tips', one, 1)}${box('Accuracy', 'hit', pc, 1)}${box('One cycle', 'cycle', x => Math.round(x) + ' s', -1)}${box('Ball to ball', 'gap', x => one(x) + ' s', -1)}${box('Auto works', 'auto', pc, 1)}</div><p class="fine">The last ${t.now.n} run${t.now.n === 1 ? '' : 's'}${t.before ? ` against the ${t.before.n} before` : ''}. Points and TIPS: full matches only. One cycle: from the first ball of a load to the first ball of the next.</p>${F.length > 1 ? runChart(F.map(r => ({ y: r.s.points, tip: `${date(r.at / 864e5)}, ${clock(r.at)}: ${r.s.points} points, ${r.s.tips} TIPS, ${r.s.in} of ${r.s.all} balls` }))) : ''}`) : ''}
+    ${h ? card('Use it in the forecasts', html`<p>Your last ${h.n} full runs have <b>${h.tips} TIPS</b> on average.${S.eyes[S.team] ? ` The forecasts use ${S.eyes[S.team].tips} from ${date(S.eyes[S.team].at / 864e5)}.` : ''}</p><button data-do="honest">Use ${h.tips} TIPS for our robot</button><p class="fine">Then every prediction of your matches knows how good you are today. Practice alone is easier than a match with 4 robots.</p>`) : ''}
+    ${L.length ? card('All runs', html`<ul class="plain runs">${L.slice(0, S.allRuns ? undefined : 12).map(r => html`<li><a href="#/run/${r.id}"><b>${date(r.at / 864e5)}, ${clock(r.at)}</b></a> <span>${P.MODES[r.mode][0]}${r.who ? ` · ${r.who}` : ''}</span><small>${r.mode === 'drill' ? '' : `${r.s.points} points · `}${r.s.in} of ${r.s.all}${r.wrong ? ' · ' + r.wrong.map(i => P.WRONG[i]).join(', ') : ''}</small></li>`)}</ul>${L.length > 12 && !S.allRuns ? html`<button data-do="allruns">Show all ${L.length}</button>` : ''}`, `${L.length}`) : ''}`;
+}
+function runPage(id) {
+  const r = S.runs[id], on = S.clock?.id === id, s = P.stats(r), f = on ? P.phase(r.mode, (Date.now() - r.at) / 1e3) : null, late = r.mode !== 'drill' && r.mode !== 'auto', auto = r.mode === 'full' || r.mode === 'auto';
+  return html`<button class="backlink" data-do="back">${ICON.back} Back</button>${on ? '' : html`<h1>${P.MODES[r.mode][0]} <small>${date(r.at / 864e5)}, ${clock(r.at)}</small></h1>`}
+    ${on ? html`<section class="card run ${f.auto ? 'auto' : ''}" id="runbox"><header><h2 id="phase">${f.name}</h2><b id="left" role="timer">${mmss(f.left)}</b></header><div class="tap"><button class="in" data-do="rtap" data-v="i"><b id="rin">${s.in}</b>IN</button><button class="miss" data-do="rtap" data-v="m"><b id="rmiss">${s.all - s.in}</b>MISS</button></div><button class="tipped" data-do="rtap" data-v="t">HIVE TIP <b id="rtip">${s.tips}</b></button><div class="line"><button data-do="runtap">Undo</button><button data-do="stoprun">Stop the run</button></div></section>` : ''}
+    ${on ? '' : html`${card('Result', html`<div class="tiles">${r.mode === 'drill' ? '' : html`<div><small>Points</small><b>${s.points}</b></div>`}<div><small>TIPS</small><b>${s.tips}</b><small>${auto ? `${s.autoTips} in auto` : ''}</small></div><div><small>Balls in</small><b>${s.in}</b><small>of ${s.all}</small></div><div><small>Accuracy</small><b>${s.hit === null ? '–' : pc(s.hit)}</b></div><div><small>One cycle</small><b>${s.cycle === null ? '–' : Math.round(s.cycle) + ' s'}</b><small>${s.loads} load${s.loads === 1 ? '' : 's'}</small></div><div><small>Ball to ball</small><b>${s.gap === null ? '–' : one(s.gap) + ' s'}</b></div></div><button data-do="runtap">Delete the last tap</button>`)}
+    ${card('What happened', html`${P.DID.filter(([k]) => k === 'parkE' ? late : auto).map(([k, q]) => html`<h3>${q}</h3><div class="chips">${P.YES.map((n, v) => [v, n]).reverse().map(([v, n]) => html`<button data-do="did" data-k="${k}" data-v="${v}" aria-pressed="${r[k] === v}">${n}</button>`)}</div>`)}<h3>What gave trouble?</h3><div class="chips">${P.WRONG.map((n, i) => html`<button data-do="wrong" data-v="${i}" aria-pressed="${!!r.wrong?.includes(i)}">${n}</button>`)}</div><h3>Driver</h3><input data-run="who" maxlength="20" value="${r.who || ''}" placeholder="Name" aria-label="Driver"><h3>Note</h3><textarea data-run="text" rows="2" maxlength="300" placeholder="Build number, battery, what you changed" aria-label="Note about this run">${r.text || ''}</textarea>`, 'saved at once')}
+    <a class="go big" href="#/practice">Done</a><button data-do="delrun">Delete this run</button>`}`;
+}
+function counts(id) { const s = P.stats(S.runs[id]); if (!$('#rin')) return draw(); $('#rin').textContent = s.in; $('#rmiss').textContent = s.all - s.in; $('#rtip').textContent = s.tips; }
+let horn, tick; const beep = (hz, t = .25) => { try { const o = horn.createOscillator(), g = horn.createGain(); o.frequency.value = hz; g.gain.value = .25; o.connect(g).connect(horn.destination); o.start(); o.stop(horn.currentTime + t); } catch { /* no sound */ } };
+function begin() {
+  if (S.clock) return; try { horn ||= new AudioContext(); horn.resume(); } catch { /* no sound */ } const at = Date.now(), id = P.newId(at, S.dev);
+  S.runs[id] = { team: S.team, mode: S.mode, at, log: '', when: '', ...(S.who && { who: S.who }) }; set('runs', S.runs); S.clock = { id, name: P.phase(S.mode, 0).name }; set('clock', S.clock); beep(880); location.hash = '#/run/' + id; watchRun();
+}
+function rtap(v) { const { id } = S.clock || {}; if (!id) return; P.tap(S.runs[id], v, (Date.now() - S.runs[id].at) / 1e3); set('runs', S.runs); counts(id); navigator.vibrate?.(v === 't' ? 40 : 12); }
+function stopClock() { clearInterval(tick); S.clock = null; set('clock', null); }
+function stopRun() { const id = S.clock?.id; if (!id) return; stopClock(); keep('runs'); if (route()[0] === 'run') draw(); else location.hash = '#/run/' + id; }
+function watchRun() {                                       // the clock: it also goes on after a reload, and it stops the run by itself 6 s after the end
+  clearInterval(tick); if (!S.clock) return; if (!S.runs[S.clock.id]) return stopClock();
+  tick = setInterval(() => { const { id, name } = S.clock, r = S.runs[id], s = (Date.now() - r.at) / 1e3, f = P.phase(r.mode, s); if (f.name !== name) { S.clock.name = f.name; set('clock', S.clock); beep(f.over ? 330 : 880, f.over ? .9 : .25); navigator.vibrate?.(200); $('#runbox')?.classList.toggle('auto', f.auto); }
+    if ($('#left') && route()[1] === id) { $('#left').textContent = mmss(f.over ? 0 : r.mode === 'drill' ? s : Math.ceil(f.left)); $('#phase').textContent = f.name; } if (f.over && s > (P.LEN[r.mode][2] || 252) + 6) stopRun(); }, 200);
 }
 
 function ours(t) {                                          // the sheets of one robot, for its page
@@ -355,8 +398,8 @@ const TABS = { now: ['Now', now], scout: ['Scout', scout], rank: ['Rank', rank],
 const route = () => location.hash.slice(2).split('/');
 
 function draw() {
-  if (!S.season) return; const [a, b, c] = route(), tab = TABS[a] ? a : a === 'sheet' ? 'scout' : 'now', typing = document.activeElement?.matches('textarea,input:not([type=range])'); if (typing && S.drawn === location.hash) return pill();
-  const body = a === 'about' ? about() : a === 'team' && +b ? teamPage(+b) : a === 'match' && S.E ? matchPage(+b) : a === 'sheet' && S.E ? sheetPage(+b, +c) : !S.team && !S.code ? hello() : S.E ? TABS[tab][1]() : S.error ? html`<div class="hello"><h1>Hm.</h1><p>${S.error.text}</p>${S.error.soft && html`<button data-do="refresh">Try again</button>`} <button data-do="menu">Choose a team or event</button></div>` : html`<div class="hello wait">${logo}<p>${S.slow ? 'FTCScout is slow right now. Still trying…' : 'Asking FTCScout…'}</p></div>`;
+  if (!S.season) return; const [a, b, c] = route(), tab = TABS[a] ? a : ['sheet', 'practice', 'run'].includes(a) ? 'scout' : 'now', typing = document.activeElement?.matches('textarea,input:not([type=range])'); if ((typing || a === 'run' && S.clock?.id === b) && S.drawn === location.hash) return pill();      // somebody types or counts: do not touch the screen
+  const body = a === 'about' ? about() : a === 'practice' && S.team ? practice() : a === 'run' && S.runs[b] ? runPage(b) : a === 'team' && +b ? teamPage(+b) : a === 'match' && S.E ? matchPage(+b) : a === 'sheet' && S.E ? sheetPage(+b, +c) : !S.team && !S.code ? hello() : S.E ? TABS[tab][1]() : S.error ? html`<div class="hello"><h1>Hm.</h1><p>${S.error.text}</p>${S.error.soft && html`<button data-do="refresh">Try again</button>`} <button data-do="menu">Choose a team or event</button></div>` : html`<div class="hello wait">${logo}<p>${S.slow ? 'FTCScout is slow right now. Still trying…' : 'Asking FTCScout…'}</p></div>`;
   const y = scrollY, same = S.drawn === location.hash; $('#view').innerHTML = html`${body}`; S.drawn = location.hash; scrollTo(0, same ? y : 0);
   $('#event').innerHTML = html`<span>${S.E ? S.E.e.name : 'Waggle'}</span>${ICON.down}`; pill();
   $('nav').hidden = !S.E; $('nav').innerHTML = html`${Object.entries(TABS).map(([k, [n]]) => html`<a href="#/${k}" ${k === tab && a !== 'team' && a !== 'about' && a !== 'match' ? html`aria-current="page"` : ''}>${ICON[k]}<span>${n}</span></a>`)}`;
@@ -376,11 +419,14 @@ function menu(found) {
   const E = playable(S.me?.events || []), item = e => html`<li><button data-do="event" data-v="${e.code}" class="${S.E?.ev === e.code ? 'on' : ''}"><b>${e.name}</b><small>${date(day(e.start))} · ${LEVELS[e.type] || 'Event'}${e.location?.city ? ` · ${e.location.city}` : ''}</small></button></li>`;
   $('#menu').innerHTML = html`<header><h2>Teams and events</h2><button data-do="close" aria-label="Close" autofocus>✕</button></header><form data-do="find"><input name="q" placeholder="Team or event, name or number" aria-label="Find a team or an event" value="${found?.q || ''}"><button class="go">Find</button></form>
     ${found ? html`${found.near && (found.teams.length + found.events.length) ? html`<p class="fine">No exact hit for “${found.q}”. Close ones:</p>` : ''}<ul class="plain pick">${found.events.map(item)}${found.teams.map(t => html`<li><button data-do="open" data-v="${t.number}"><b>${t.number} ${t.name}</b><small>${t.location.city}, ${t.location.country}</small></button></li>`)}${!found.events.length && !found.teams.length ? html`<li>Nothing found.</li>` : ''}</ul>` : html`${E.length ? html`<h3>Events of ${S.team} ${S.me.name}</h3><ul class="plain pick">${E.map(item)}</ul>` : ''}
-    <ul class="plain pick"><li><button data-do="share">Send what we saw to a teammate<small>sheets, notes and what we saw</small></button></li><li><button data-do="learn">Update all ratings<small>now from ${date(S.season.d.upto)}</small></button></li><li><button data-do="about">How good is it?</button></li><li><button data-do="change">Change my team<small>${S.team || ''}</small></button></li></ul>`}`;
+    <ul class="plain pick"><li><button data-do="share">Send what we saw to a teammate<small>sheets, notes and what we saw</small></button></li>${S.team ? html`<li><button data-do="practice">Practice: scout our own robot<small>clock, balls, TIPS and what to fix first</small></button></li>` : ''}<li><button data-do="learn">Update all ratings<small>now from ${date(S.season.d.upto)}</small></button></li><li><button data-do="about">How good is it?</button></li><li><button data-do="change">Change my team<small>${S.team || ''}</small></button></li></ul>`}`;
   if (!$('#menu').open) $('#menu').showModal();
 }
 
 const DO = {
+  practice: () => { $('#menu').close(); location.hash = '#/practice'; }, mode: v => { S.mode = v; draw(); }, begin: () => begin(), stoprun: () => stopRun(), rtap: v => rtap(v), runtap: () => { const id = S.clock?.id || route()[1]; P.untap(S.runs[id]); set('runs', S.runs); counts(id); },
+  did: (v, el) => { const r = S.runs[route()[1]], k = el.dataset.k; if (r[k] === +v) delete r[k]; else r[k] = +v; keepRun(route()[1]); draw(); }, wrong: v => { const r = S.runs[route()[1]], w = r.wrong || []; r.wrong = w.includes(+v) ? w.filter(x => x !== +v) : [...w, +v].sort((a, b) => a - b); if (!r.wrong.length) delete r.wrong; keepRun(route()[1]); draw(); },
+  delrun: () => { const id = route()[1]; if (!confirm('Delete this run?')) return; if (S.clock?.id === id) stopClock(); delete S.runs[id]; keep('runs'); location.hash = '#/practice'; }, honest: () => { const h = P.honest(P.ours(S.runs, S.team)); if (!h) return; S.eyes[S.team] = { tips: h.tips, at: Date.now() }; keep('eyes'); if (S.data) compute(); draw(); note('Your forecasts use it now.'); }, allruns: () => { S.allRuns = true; draw(); },
   seat: v => { S.seat = S.seat === +v ? null : +v; set('seat', S.seat); sit(); draw(); }, invite: () => invite(), newroom: () => { enter(newSecret()); draw(); invite(); },
   leave: () => { if (!confirm('Leave the team room? Your sheets stay on this phone, but nothing goes to the team any more.')) return; room.closed = true; room = null; set('room', null); S.crew = {}; set('crew', {}); draw(); }, allsheets: () => { S.allSheets = true; draw(); }, phase: v => { S.auto = !!v; draw(); },
   tap: v => { write(s => { s.log = (s.log + (S.auto ? v : v.toUpperCase())).slice(0, 400); }); navigator.vibrate?.(12); }, untap: () => write(s => { s.log = s.log.slice(0, -1); }),
@@ -421,9 +467,9 @@ async function readNotes(code) {                            // a link from a tea
 
 addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b && b.tagName !== 'FORM' && b.tagName !== 'INPUT') DO[b.dataset.do]?.(b.dataset.v, b); });
 addEventListener('submit', async e => { e.preventDefault(); const f = e.target, d = new FormData(f); if (f.dataset.do === 'paste') { const x = String(d.get('link')).match(/#\/(notes|join)\/([\w.-]+)/); document.activeElement.blur(); if (x) x[1] === 'join' ? join(x[2]) : readNotes(x[2]); else note('This is not a Waggle link.'); } else if (f.dataset.do === 'try') { S.what = [0, 1, 2, 3].map(i => +d.get('t' + i)); document.activeElement.blur(); draw(); } else if (f.dataset.do === 'team') { S.team = +d.get('team') || 0; set('team', S.team); S.error = null; S.status = 'load'; document.activeElement.blur(); address(); draw(); refresh(); } else { const q = String(d.get('q')).trim(); if (/^\d+$/.test(q)) return DO.open(q); if (q) try { const { data } = await answer('find' + q.toLowerCase(), Q.find(q), 3600); menu(sift(data, q)); } catch { note('No internet.'); } } });
-addEventListener('input', e => { const t = e.target.dataset.note; if (t) { (S.notes[t] ||= { tags: [], text: '' }).text = e.target.value; keepNote(t); } else if (e.target.dataset.do === 'at') e.target.nextElementSibling.textContent = `${e.target.value} of ${S.E.total}`; });
+addEventListener('input', e => { const t = e.target.dataset.note, R = e.target.dataset.run; if (R) { S.runs[route()[1]][R] = e.target.value; if (R === 'who') set('who', S.who = e.target.value.trim()); keepRun(route()[1]); } else if (t) { (S.notes[t] ||= { tags: [], text: '' }).text = e.target.value; keepNote(t); } else if (e.target.dataset.do === 'at') e.target.nextElementSibling.textContent = `${e.target.value} of ${S.E.total}`; });
 addEventListener('change', e => { if (e.target.dataset.do !== 'at') return; const v = +e.target.value; S.at = v >= S.E.total ? null : v; compute(); $('[data-do=at]')?.focus({ preventScroll: true }); });
-addEventListener('hashchange', () => { S.inside = true; const [a, b] = route(); if (a === 'notes') return readNotes(b); if (a === 'join') return join(b); S.wrote = null; if (a !== 'sheet' && S.data && S.E) compute(); draw(); if (a === 'sheet') navigator.wakeLock?.request('screen').catch(() => {}); });
+addEventListener('hashchange', () => { S.inside = true; const [a, b] = route(); if (a === 'notes') return readNotes(b); if (a === 'join') return join(b); S.wrote = null; if (a !== 'sheet' && a !== 'run' && S.data && S.E) compute(); draw(); if (a === 'sheet' || a === 'run') navigator.wakeLock?.request('screen').catch(() => {}); });
 $('#menu').addEventListener('click', e => { if (e.target.id === 'menu' && e.clientY < e.target.getBoundingClientRect().top) e.target.close(); });
 addEventListener('online', () => { refresh(); room?.go(); }); addEventListener('offline', () => { S.status = 'off'; pill(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); room?.go(); });
@@ -434,6 +480,6 @@ setInterval(() => { if (document.hidden) return; if (live()) refresh(); else pil
   tips(); draw(); const [file, own] = await Promise.all([fetch('data/season.json').then(r => r.json()), recall('season')]);
   S.season = new Season(own && own.data.season === SEASON && own.data.v === file.v && own.data.upto > file.upto ? own.data : file); if (route()[0] === 'notes') readNotes(route()[1]);
   const saved = get('room', null); if (saved?.secret) enter(saved.secret, saved); if (route()[0] === 'join') join(route()[1]);
-  draw(); await refresh(true); await refresh(); learn();
+  watchRun(); draw(); await refresh(true); await refresh(); learn();
   if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

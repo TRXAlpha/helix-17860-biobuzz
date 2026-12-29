@@ -107,3 +107,15 @@ test('screen: names cannot inject HTML', () => {
   assert.equal(String(html`<b title="${'"><img src=x onerror=alert(1)>'}">${['<i>', html`<u>${'&'}</u>`, false, null]}</b>`), '<b title="&#34;&#62;&#60;img src=x onerror=alert(1)&#62;">&#60;i&#62;<u>&#38;</u></b>');
   assert.deepEqual([pc(.004), pc(.5), pc(.996), pc(1), nth(11), nth(22), nth(103)], ['<1%', '50%', '>99%', '100%', '11th', '22nd', '103rd']);
 });
+
+test('practice: clock, stats, what costs points, safe input', async () => {
+  const P = await import('../js/practice.js'), run = (o, taps) => { const r = { team: 1, mode: 'full', at: 1e12, log: '', when: '', ...o }; for (const [c, t] of taps) P.tap(r, c, t); return r; };
+  assert.deepEqual([0, 29.9, 30, 38, 157.9, 158].map(s => P.phase('full', s).name), ['Auto', 'Auto', 'Change over', 'Teleop', 'Teleop', 'Time']); assert.equal(P.phase('full', 158).over, true); assert.equal(P.phase('drill', 100).over, false); assert.equal(P.phase('tele', 0).name, 'Teleop'); assert.equal(P.phase('auto', 31).over, true);
+  const a = run({ works: 1, leave: 1, parkA: 1, parkE: 0 }, [['i', 2], ['i', 2.4], ['i', 2.8], ['m', 3.2], ['t', 5], ['i', 50], ['i', 50.4], ['m', 51], ['i', 62], ['i', 62.4], ['i', 74], ['t', 80]]), s = P.stats(a);
+  assert.equal(a.log, 'iiimtIIMIIIT'); assert.deepEqual([s.in, s.all, s.autoIn, s.teleIn, s.teleAll, s.tips, s.autoTips, s.loads], [8, 10, 3, 5, 6, 2, 1, 3]); assert.equal(s.points, 48); assert.equal(s.cycle, 12); assert.ok(Math.abs(s.gap - .4) < 1e-9);
+  P.untap(a); assert.equal(P.stats(a).tips, 1); P.tap(a, 't', 80); const bad = run({ at: 2e12, works: 0, leave: 0, parkA: 0, parkE: 1, wrong: [2] }, [['i', 50], ['i', 60]]), L = P.ours({ x: a, y: bad, z: { ...a, team: 2 } }, 1);
+  assert.deepEqual(L.map(r => r.id), ['y', 'x']); const C = P.costs(L), of = w => C.find(c => c[0] === w); assert.equal(of('Make the auto safe')[1], 14); assert.equal(of('PARK at the end')[1], 2.5); assert.equal(of('LEAVE')[1], 1.5); assert.equal(of('Fix: Turret')[2], 'trouble in 1 of 2 runs'); assert.equal(of('Shoot better')[1], 2.5); assert.equal(P.honest(L), null); assert.equal(P.honest([...L, L[1]]).tips, 1);
+  assert.equal(P.trend(L).now.points, 26.5); assert.deepEqual(P.costs([]), []); assert.equal(P.trend([]).now.points, null);
+  const { s: _, id: __, ...plain } = L[1]; assert.deepEqual(P.clean(JSON.parse(JSON.stringify(plain))), plain); for (const x of [null, {}, { ...plain, mode: '__proto__' }, { ...plain, mode: 'constructor' }, { ...plain, log: '<img>' }, { ...plain, when: '00' }, { ...plain, team: '1' }]) assert.equal(P.clean(x), null); assert.deepEqual(P.clean({ ...plain, wrong: [2, 99, '<b>'], who: 5, leave: 7 }).wrong, [2]);
+  const long = run({}, []); for (let i = 0; i < 500; i++) P.tap(long, 'i', 100); assert.equal(long.log.length, 400); assert.ok(P.okId(P.newId(Date.now(), 'aB_x1234'))); assert.ok(!P.okId('__proto__'));
+});

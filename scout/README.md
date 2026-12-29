@@ -13,6 +13,7 @@ Scout bees tell the hive where the good flowers are with a *waggle dance*. This 
 |---|---|
 | **Now** | Your next match: chance to win, expected points, chance for each bonus RP, what to do and what to ask your partner, in RP. Your likely final rank. |
 | **Scout** | The match sheet for your scouts. Four seats, one robot each: two big buttons (IN, MISS) for each launch in auto and teleop, then a few taps (auto works, pollen or nectar, FLOWER, role, broke down, driving, fouls). |
+| **Practice** (in Scout) | Self scouting: the match clock, one tap for each ball and TIP of your own robot, and what costs you the most points. |
 | **Rank** | The live ranking with the likely final rank of every team. In a League Tournament it adds the 10 best League Meet matches, as the rules say. |
 | **Picks** | Your chance to win the event with each partner, and the chance that the partner is still free. If you do not lead: who can pick you, and yes or no to each captain. During the selection, tap *Taken*. |
 | **Matches** | Every match with the prediction and the result. Try any four robots against each other. |
@@ -30,6 +31,16 @@ Rivals can open this app too. The advantage is what your people see:
 - **What we saw.** Tap how many HIVE TIPS a robot makes at practice, or 0 when it is broken.
 
 All three go into the same rating model and change every forecast of your team. Simulated on 279 events: 77 % right becomes 79 % in the later quals, and the points lost with a wrong partner fall by half. This is a simulation, not yet a measured result. Random sheets make the app worse.
+
+### Practice: scout yourself
+
+*Scout > Practice.* One person drives, one person taps. It works without an event and without internet.
+
+- Four kinds of runs: full match (0:30 + 0:08 + 2:00, with a sound at each change), auto only, teleop only, drill without a clock.
+- Tap IN, MISS and HIVE TIP. Afterwards: did the auto work, LEAVE, PARK, what gave trouble, who drove.
+- **Fix this first** sorts everything by points a match: missed balls, a failed auto, a missed PARK, slow cycles, a part that breaks. One ball = 2.5 points (8 POLLEN for one TIP, no NECTAR counted).
+- The last 5 runs against the 5 before: points, TIPS, accuracy, seconds for a cycle, seconds from ball to ball.
+- After 3 full runs, one tap puts your average into the forecasts of your matches.
 
 ### Team room
 
@@ -64,7 +75,7 @@ It still gets about 23 of 100 matches wrong. It cannot see a broken robot or a n
 3. `js/rules.js` has the BIOBUZZ rules: ranking, bracket, advancement points.
 4. `js/forecast.js` plays the rest of the event 1,000 times. Captains pick as in 1,046 real picks of this season.
 5. `js/event.js` puts this together for one event. `js/advice.js` turns it into things to do.
-6. `js/sheet.js` is the match sheet of the scouts. `js/room.js` shares it with the team.
+6. `js/sheet.js` is the match sheet of the scouts, `js/practice.js` the runs of our own robot. `js/room.js` shares it with the team.
 7. `js/app.js`, `js/ui.js` and `js/store.js` are the screens, the charts and the memory of the phone. `sw.js` makes it work offline.
 
 `data/season.json` holds the rating of every team after every event. `api/season.js` keeps it fresh on the server.

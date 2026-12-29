@@ -28,6 +28,13 @@ export function ranks(fc) {
 }
 const bar = (x, y, w, h) => { const r = Math.min(4, w / 2, h); return h ? `M${x} ${y + h}V${y + r}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}V${y + h}Z` : ''; };
 
+// points of our practice runs, oldest first: one column each
+export function runChart(P) {
+  const W = 320, h = 84, L = 26, top = Math.max(20, ...P.map(p => p.y)), w = Math.min(34, (W - L) / P.length), step = [10, 20, 40, 50, 100].find(s => top / s <= 3) || 100, Y = v => h - (h - 8) * v / top;
+  return html`<svg class="chart" viewBox="0 0 ${W} ${h + 6}" role="img" aria-label="Points of the last ${P.length} full runs, the newest has ${P.at(-1).y}">${Array.from({ length: Math.floor(top / step) + 1 }, (_, i) => i * step).map(v => html`<line x1="${L}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${L - 4}" y="${Y(v) + 3.5}" text-anchor="end">${v}</text>`)}
+    ${P.map((p, i) => html`<g data-tip="${p.tip}"><rect x="${L + i * w}" y="0" width="${w}" height="${h}" fill="transparent"/><path class="on" d="${bar(L + i * w + 2, Y(p.y), w - 4, h - Y(p.y))}"/></g>`)}</svg>`;
+}
+
 // likely range of the final rank, on a line from 1 to N
 export const range = (fc, N) => html`<span class="range" data-tip="80% chance: ${nth(fc.low)} to ${nth(fc.high)}"><i style="left:${100 * (fc.low - 1) / N}%;width:${100 * (fc.high - fc.low + 1) / N}%"></i><b style="left:${100 * (fc.mid - .5) / N}%"></b></span>`;
 
