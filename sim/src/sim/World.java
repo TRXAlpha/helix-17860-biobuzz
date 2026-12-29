@@ -100,7 +100,8 @@ public class World {
     static double nextFrame = 0;
     static { for (String n : new String[]{"stanga","dreapta","intake","stagiu","turret","turelaD","turelaS"}) dev.put(n, new Motor(n));
              dev.put("potTurela", new AnalogInput()); dev.put("limelight", new Limelight3A());
-             dev.put("pinpoint", new com.qualcomm.hardware.gobilda.GoBildaPinpointDriver()); }
+             dev.put("imu", new com.qualcomm.robotcore.hardware.IMU()); dev.put("pinpoint", new com.qualcomm.hardware.gobilda.GoBildaPinpointDriver()); }
+    public static double hubYaw(){ return h; }
     public static Object device(String n){ Object o = dev.get(n); if (o == null) throw new RuntimeException("no device " + n); return o; }
     static Motor m(String n){ return (Motor) dev.get(n); }
 

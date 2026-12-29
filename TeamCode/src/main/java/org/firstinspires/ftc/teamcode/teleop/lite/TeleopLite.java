@@ -14,7 +14,7 @@ import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.*;
 
 /*
- * TELEOP LITE, build 23. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
+ * TELEOP LITE, build 24. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
  *
  * HOW IT AIMS, every loop:
  *   1. Camera picture -> center of the RAISED CELL as a point on the field (with the pose from when the picture was taken).
@@ -45,8 +45,9 @@ public abstract class TeleopLite extends OpMode {
     public static boolean SWAP_INTAKE_STAGIU = true; // the robot configuration has these two names on each other's motor
     public static int PIPELINE = 2;                  // Limelight pipeline with the AprilTags
 
-    private static final String TRIM_FILE = "turret_trim.txt", LOG_COLUMNS = "t,dt,volts,lsy,rsx,lt,rt,btn,x,y,head,potRaw,deg,target,rate,err,"
-            + "turretP,driveL,driveR,flyVelD,flyVelS,flyTarget,flyP,intakeP,stagiuP,frame,camStale,tags,camF,camL,fx,fy,vx,vy,flags,cell,trim";
+    private static final String TRIM_FILE = "turret_trim24.txt", LOG_COLUMNS = "t,dt,volts,lsy,rsx,lt,rt,btn,x,y,head,potRaw,deg,target,rate,err,"
+            + "turretP,driveL,driveR,flyVelD,flyVelS,flyTarget,flyP,intakeP,stagiuP,frame,camStale,tags,camF,camL,fx,fy,vx,vy,flags,cell,trim,"
+            + "head2,hubHead,onHub";
 
     protected abstract boolean red();
 
@@ -120,6 +121,7 @@ public abstract class TeleopLite extends OpMode {
         telemetry.addData("Shot table", ShotTable.size() >= 2 ? ShotTable.size() + " points" : "none - fixed speed");
         telemetry.addData("Battery", "%.2f V", power.read());
         telemetry.addData("Pot", "%.3f V = %.0f deg  %s", turret.volts, turret.deg, potNote());
+        telemetry.addData("Control Hub gyro", pose.hubNote());
         telemetry.addData("Pinpoint", Math.hypot(p[0], p[1]) < 50 ? "OK" : "NOT ZERO: INIT again. Still not zero: robot power OFF and ON");
         telemetry.update();
     }
@@ -134,7 +136,7 @@ public abstract class TeleopLite extends OpMode {
         fw.setOn(true);
         presses();                                   // buttons held from INIT do not count
         clock.reset();
-        MatchLog.NOTE = "build 23 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM
+        MatchLog.NOTE = "build 24 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM
                 + " FRONT=" + Calib.V_FRONT + " RIGHT=" + Calib.V_RIGHT + " BACK=" + Calib.V_BACK;
         log = new MatchLog(red() ? "lite_red" : "lite_blue", LOG_COLUMNS);
     }
@@ -222,7 +224,8 @@ public abstract class TeleopLite extends OpMode {
                 pose.fault, pose.frozen, turret.holds, sure, searching};
         log.row(now, dt, volts, gamepad1.left_stick_y, gamepad1.right_stick_x, gamepad1.left_trigger, gamepad1.right_trigger, bits(b),
                 pose.raw[0], pose.raw[1], pose.raw[2], turret.volts, turret.deg, target, rate, err, p, d[0], d[1], fw.getVelD(), fw.getVelS(),
-                fw.getTarget(), fw.getPower(), in, st, picture ? 1 : 0, camAge, tags, camF, camL, fx, fy, me[3], me[4], bits(f), cellBase, trim);
+                fw.getTarget(), fw.getPower(), in, st, picture ? 1 : 0, camAge, tags, camF, camL, fx, fy, me[3], me[4], bits(f), cellBase, trim,
+                pose.head, pose.hubHead, pose.onHub ? 1 : 0);
         if (now - lastScreen < 100) return;          // 10 times a second is enough
         lastScreen = now;
         telemetry.addData("TURRET", resting ? turretOff : turret.noSignal() ? "OFF: pot " + potNote()
@@ -233,7 +236,8 @@ public abstract class TeleopLite extends OpMode {
         telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f  pot %.3f V  %s%s", turret.deg, target, err, turret.volts, potNote(),
                 resting ? "  STUCK" : "");
         telemetry.addData("Robot", "%.0f mm/s  %.0f deg/s  %s", Math.hypot(me[3], me[4]), w, pose.frozen
-                ? "ODOMETRY FROZEN: aims with drive motors + camera. Check the Pinpoint wire" : pose.fault ? "ODOMETRY FAULT" : "");
+                ? "ODOMETRY FROZEN: aims with drive motors + camera. Check the Pinpoint wire" : pose.onHub ? "PINPOINT HEADING DEAD: uses the Control Hub gyro. Robot power OFF and ON"
+                : pose.fault ? "ODOMETRY FAULT" : "");
         telemetry.addData("Turret trim", "%+.1f deg  %s", trim, Math.abs(trim) > 8 ? "POT GEAR SLIPPED or bad FRONT: run ROBOT CALIBRATION" : "OK");
         telemetry.addData("Loop", "%.1f ms   battery %.2f V", loopAvg, volts);
         telemetry.addData("Log", log.file.isEmpty() ? "NOT WRITING" : log.file);
