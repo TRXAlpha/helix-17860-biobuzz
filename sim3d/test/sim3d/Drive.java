@@ -4,9 +4,9 @@ import java.util.*;
 import org.firstinspires.ftc.teamcode.teleop.lite.*;
 import sim.World;
 
-/** The REAL TeleopLite plays whole matches in the 3D sim, with a simple driver: collect, go to a spot, hold R2, follow the HIVE when it tips. ./check.sh drive 6 */
+/** The REAL TeleopLite plays whole matches in the 3D sim, with a simple driver: collect, go to a spot, hold L2 + L1 like the real driver (logs of 29 Dec: 233 times L2, L1 with it in 96 %, R2 never), follow the HIVE when it tips. ./check.sh drive 6 */
 public class Drive {
-    static double[] stick = new double[8]; static double gx, gy; static boolean L1, R2, circle = !Boolean.getBoolean("nocircle"); static double jamT, spit, mouth, esc = 1, last, skipT, wantT, few; static int skip = -1, wantId = -1;
+    static double[] stick = new double[8]; static double gx, gy; static boolean L1, R2, pull, r2 = Boolean.getBoolean("r2"), circle = !Boolean.getBoolean("nocircle"); static double jamT, spit, mouth, esc = 1, last, skipT, wantT, few; static int skip = -1, wantId = -1;
     static void toward(double x, double y, double max, boolean front) {    // left stick + right stick to a point
         double dx = x - Sim.ph.rx, dy = y - Sim.ph.ry, d = Math.hypot(dx, dy), e = World.wrap(Math.atan2(dy, dx) - Sim.ph.rh); double dir = 1;
         if (!front && Math.abs(e) > Math.PI / 2) { dir = -1; e = World.wrap(e + Math.PI); }
@@ -57,9 +57,10 @@ public class Drive {
                             double e = World.wrap(Math.atan2(up * Phys.tagRowY() - Sim.pivotY(), hx - Sim.pivotX()) + Math.toRadians(70) - p.rh);
                             boolean fire = false; for (String l : World.tele.shown) if (l.startsWith("SHOOT") && l.contains("FIRE")) fire = true;
                             if (shootT == 0 && !fire && Math.abs(e) > 0.5) stick[2] = -Math.copySign(0.45, e);
-                            else { if (shootT == 0) shootT = World.t; stick[5] = 1; if (up != half(p.ry) || World.t - shootT > 7) shootT = 0; } }
+                            else { if (shootT == 0) shootT = World.t; double off = Math.abs(World.wrap(Math.atan2(up * Phys.tagRowY() - Sim.pivotY(), hx - Sim.pivotX()) - Sim.turretField())); if (off < Math.toRadians(5) && World.fly > P.SHOT_TPS - 60 || pull) { pull = off < Math.toRadians(8); stick[4] = 1; bits |= 1 << 4; } if (r2) { stick[4] = 0; stick[5] = 1; }      // he looks at the turret, then pulls
+                                    if (up != half(p.ry) || World.t - shootT > 7) shootT = 0; } }
                     } else {
-                        shootT = 0; bits |= 1 << 4;
+                        shootT = 0; pull = false; bits |= 1 << 4;
                         if (want == null || want.state != Phys.FREE || want.z > 0.08) { double best = 1e9; want = null; for (Phys.Ball b : p.balls) if (b.state == Phys.FREE && b.z < 0.06 && (b.color == Phys.YELLOW || P.TAKES_NECTAR > 0) && !Sim.inFlower(b) && !(Math.abs(Math.abs(b.x) - 0.628) < 0.33 && Math.abs(b.y) < 0.8)) {
                             double d = Math.hypot(b.x - p.rx, b.y - p.ry) + (half(b.y) != half(p.ry) ? 1 : 0); if (b.id == skip && World.t < skipT) continue; if (d < best) { best = d; want = b; } } }
                         if (want != null && want.id != wantId) { wantId = want.id; wantT = World.t; } if (want != null && World.t - wantT > 6) { skip = want.id; skipT = World.t + 12; want = null; wantId = -1; }

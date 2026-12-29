@@ -52,7 +52,7 @@ public class Check {
             String w = k == 0 ? "3 fast balls into a CELL with 4" : "8 fast balls into a corner"; ok(w + ": energy grows in one step (mJ)", worst * 1000, -1, 0.1, String.format(Locale.US, "of %.0f mJ: only the push out of an overlap", start * 1000)); ok("... the pile moves in 4 s (mm)", far * 1000, 0, 0.5, "at rest"); ok("... fastest ball then (m/s)", fast, 0, 0.005, "at rest"); }
         // ---- the CELL holds a good shot ----
         double min = 1, sum2 = 0; StringBuilder each = new StringBuilder(); for (int f = 0; f < 8; f++) { double[] w = Cell.stay(f, 36, P.SHOT_ANGLE); min = Math.min(min, w[0]); sum2 += w[0] / 8; each.append(String.format(Locale.US, " %.0f", 100 * w[0])); }
-        System.out.println("      good shots that stay in a CELL with 0 to 7 POLLEN, %:" + each); ok("good shots that stay in, all fill levels (%)", 100 * sum2, 85, 100, "SHOT_ANGLE, SHOT_SPIN, see ./check.sh cell"); ok("... at the worst fill level (%)", 100 * min, 70, 100, "backspin rolls a few out again");
+        System.out.println("      good shots that stay in a CELL with 0 to 7 POLLEN, %:" + each); ok("good shots that stay in, all fill levels (%)", 100 * sum2, 99, 100, "team, 29 Dec: on the real field none bounces out"); ok("... at the worst fill level (%)", 100 * min, 94, 100, "at most 1 of 18");
         // ---- FLOWER ----
         p = fresh(); for (int i = 0; i < 4; i++) lone(p, false).at(p.flowers[1].x, p.flowers[1].y, 0.0355 + i * 0.0715); run(p, 5); int in = 0; for (Phys.Ball q : p.balls) if (Math.hypot(q.x - p.flowers[1].x, q.y - p.flowers[1].y) < 0.04) in++; ok("4 POLLEN stay in a FLOWER", in, 4, 4, "manual 10.3.1");
         // ---- HIVE ----

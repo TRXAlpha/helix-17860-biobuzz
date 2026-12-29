@@ -29,11 +29,13 @@ The logs with their motor powers and volts drive the sim robot blind. Part of th
 | Flywheel speed, typical miss | | 61 ticks/s | 9 ticks/s |
 | Turret after 0.5 s blind, typical miss | | 2.5 deg | 2.2 deg |
 | Camera sees the tags at 1.7 / 1.9 / 2.1 m | 69 / 41 / 15 % | 100 % up to 3.5 m | 89 / 52 / 35 % (still a bit too good) |
+| Balls that bounce out of the CELL again | 0 (team) | 10 % | 0 of 1600 |
 | AUTO RED AUDIENCE: balls from the GARDEN, time left | all 4, 6 s | 1-2, 6 s | 4, 6 s |
 
 Drive, blind: 3.6 cm off after 0.6 s, 17 cm after 2 s (real robots also hit walls, balls and people: a simple formula is not better).
 Test it yourself: `./check.sh real - FOLDER_WITH_LOGS`. Learn: `./check.sh real TRAIN_FOLDER TEST_FOLDER`.
-Still a guess: shot angle and scatter, how balls bounce, how often a shot misses. No log shows where a ball lands: film 20 shots.
+The test driver and the space bar shoot with **L2 + L1**, as in the logs (233 times L2, 96 % with L1, R2 never).
+Still a guess: shot angle and scatter, bounce on tiles and walls, how often a shot misses. No log shows where a ball lands: film 20 shots.
 
 ## Make it match the real robot
 A wrong number here teaches the driver a wrong habit. So measure, in this order:

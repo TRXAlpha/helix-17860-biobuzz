@@ -151,7 +151,7 @@ public class Phys {
     boolean noWalls; public double topSpeed, topTurn; public String driveNote = "", driveBad = "";
 
     public void setup() {
-        eTile = P.bounce(P.BOUNCE_TILE_CM); eHard = P.bounce(P.BOUNCE_HARD_CM); eCell = P.bounce(P.BOUNCE_CELL_CM); eRib = 0.8 * eHard; eBall = P.bounce(P.BOUNCE_BALL_CM);
+        eTile = P.bounce(P.BOUNCE_TILE_CM); eHard = P.bounce(P.BOUNCE_HARD_CM); eCell = P.bounce(P.BOUNCE_CELL_CM); eRib = eCell; eBall = P.bounce(P.BOUNCE_BALL_CM);
         cRoll = 1.0 / (2 * G * Math.max(0.1, P.ROLL_M));           // v^2 = 2 c g s with v = 1
         motor(P.DRIVE_EFF); gearFr = P.DRIVE_FRIC; stick = P.DRIVE_STICK; side = P.MU_OMNI_SIDE; grip = P.MU_GRIP; creep = P.SLIP_SIDE; pull = P.DRIVE_PULL; solveDrive();
         buildField();
