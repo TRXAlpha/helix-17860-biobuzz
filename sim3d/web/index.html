@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Helix 17860 - driver practice</title>
+<style>
+:root{--ink:#eef0f2;--dim:#a3abb5;--line:#ffffff1f;--glass:#14171bd9;--solid:#1b1f24;--pollen:#f4c430;--ally:#e5484d;--ok:#5bc98c;--bad:#ff8a70;
+ --num:Bahnschrift,"DIN Alternate","Roboto Condensed","Segoe UI",sans-serif;--txt:"Segoe UI",system-ui,-apple-system,sans-serif;--mono:Consolas,"Cascadia Mono",Menlo,monospace}
+body.blue{--ally:#4b8dff}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#101215;color:var(--ink);font:14px/1.45 var(--txt)}
+canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+button,select,input{font:inherit;color:inherit}
+button{background:#ffffff14;border:1px solid var(--line);border-radius:6px;padding:7px 12px;cursor:pointer}
+button:hover{background:#ffffff26}
+:focus-visible{outline:2px solid var(--pollen);outline-offset:2px}
+.panel{position:fixed;background:var(--glass);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+#top{top:12px;right:12px;width:248px;display:grid;grid-template-columns:62px 1fr 56px;align-items:stretch;padding:0;overflow:hidden}
+#top>div{padding:8px 4px;text-align:center}
+#clock{background:var(--ally);color:#fff}
+#clock b{font:700 38px/1 var(--num);letter-spacing:.5px;font-variant-numeric:tabular-nums;display:block}
+#top small,.k{color:var(--dim);font-size:12px}
+#clock small{color:#ffffffd9}
+#top .v{font:600 26px/1.15 var(--num);font-variant-numeric:tabular-nums}
+#tele{left:12px;top:12px;width:min(310px,26vw);max-height:46%;overflow:auto;font:11px/1.45 var(--mono);background:#14171bb8}
+#tele h2,#stat h2{font:600 13px/1.3 var(--txt);margin-bottom:6px;display:flex;justify-content:space-between;gap:8px}
+#tele h2 span{color:var(--dim);font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lines div{display:grid;grid-template-columns:92px minmax(0,1fr);gap:8px;border-top:1px solid #ffffff12;padding:1px 0}
+#lines b{font-weight:400;color:var(--dim)}
+#lines span{overflow-wrap:anywhere}
+#lines .hot{color:var(--pollen)}
+#err{white-space:pre-wrap;color:var(--bad);margin-top:6px}
+#stat{right:12px;top:98px;width:248px;background:#14171bb8}
+#stat table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+#stat td{padding:2px 0;border-top:1px solid #ffffff12}
+#stat td:last-child{text-align:right;white-space:nowrap;font-family:var(--num);font-size:16px}
+#last{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);min-height:44px}
+#last.in{color:var(--ok)}#last.miss{color:var(--bad)}
+#bar{left:12px;right:12px;bottom:12px;display:flex;gap:16px;align-items:center;justify-content:space-between;padding:8px 12px;flex-wrap:wrap}
+#bar .grp{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pips{display:flex;gap:4px}.pips i{width:14px;height:14px;border-radius:50%;border:2px solid #ffffff55}.pips i.on{background:var(--pollen);border-color:var(--pollen)}
+.meter{width:96px;height:8px;background:#ffffff1c;border-radius:4px;overflow:hidden}.meter i{display:block;height:100%;width:0;background:var(--pollen)}
+#big{position:fixed;left:50%;top:32%;transform:translate(-50%,-50%);font:700 84px/1 var(--num);text-shadow:0 2px 18px #000a;pointer-events:none}
+#menu{position:fixed;inset:0;background:#0c0e11b8;display:grid;place-items:center;padding:16px;overflow:auto}
+#menu[hidden]{display:none}
+#box{background:var(--solid);border:1px solid var(--line);border-radius:12px;width:min(940px,100%);padding:22px 24px 16px;max-height:calc(100vh - 32px);display:flex;flex-direction:column}
+#box h1{font:700 26px/1.15 var(--num)}
+#box p{color:var(--dim);max-width:68ch}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:26px;margin-top:16px;overflow:auto;min-height:0;padding-right:6px}
+.cols h2{font:600 15px/1.3 var(--txt);margin:14px 0 6px}
+.cols h2:first-child{margin-top:0}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button[aria-pressed=true]{background:var(--pollen);border-color:var(--pollen);color:#1c1600;font-weight:600}
+.seg button.r[aria-pressed=true]{background:#e5484d;border-color:#e5484d;color:#fff}.seg button.b[aria-pressed=true]{background:#2f6fe0;border-color:#2f6fe0;color:#fff}
+select{width:100%;background:#262b32;border:1px solid var(--line);border-radius:6px;padding:7px 8px}
+label.row{display:grid;grid-template-columns:minmax(0,1fr) 78px;gap:4px 10px;align-items:center;padding:6px 0;border-top:1px solid #ffffff12}
+label.row small{grid-column:1/-1;color:var(--dim);line-height:1.35}
+label.row input{width:78px;background:#262b32;border:1px solid var(--line);border-radius:6px;padding:4px 7px;text-align:right}
+#go{background:var(--ally);border-color:var(--ally);color:#fff;font:700 20px/1 var(--num);padding:14px 26px;border-radius:8px}
+#go:hover{filter:brightness(1.12)}
+.foot{display:flex;gap:10px;align-items:center;margin-top:12px;padding-top:14px;border-top:1px solid var(--line);flex-wrap:wrap}
+table.runs{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+table.runs th{font-weight:400;color:var(--dim);text-align:right}table.runs td{text-align:right;border-top:1px solid #ffffff12;padding:2px 0}
+table.runs th:first-child,table.runs td:first-child{text-align:left}
+details{margin-top:8px}summary{cursor:pointer;color:var(--dim)}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:2px 14px;font-size:13px;margin-top:6px}
+kbd{font:12px var(--mono);background:#ffffff1a;border-radius:4px;padding:1px 6px;white-space:nowrap}
+.warn{color:var(--bad)}
+body.clean .hud{display:none!important}
+@media(max-width:1050px){#tele{width:230px}#lines div{grid-template-columns:72px minmax(0,1fr)}.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-height:520px){#box{display:block;overflow:auto}.cols{overflow:visible}}
+@media(max-width:760px){#tele{display:none}#stat{display:none}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="3D view of the BIOBUZZ field"></canvas>
+<div id="top" class="panel hud"><div><small>points</small><div class="v" id="pts">0</div></div><div id="clock"><b id="time">0:00</b><small id="phase">ready</small></div><div><small>tips</small><div class="v" id="tips">0</div></div></div>
+<section id="tele" class="panel hud" aria-label="Telemetry from your code"><h2>Driver Station <span id="opn"></span></h2><div id="lines"></div><div id="err"></div></section>
+<section id="stat" class="panel hud" aria-label="Practice stats"><h2>This run</h2><table><tbody id="rows"></tbody></table><div id="last"></div></section>
+<div id="bar" class="panel hud">
+ <div class="grp"><span class="k">balls</span><span class="pips" id="pips"></span><span class="k">flywheel</span><span class="meter"><i id="fly"></i></span><span id="flyn" style="min-width:42px;font-variant-numeric:tabular-nums"></span><span class="k">battery</span><span id="bat" style="min-width:52px;font-variant-numeric:tabular-nums"></span></div>
+ <div class="grp"><span id="padn" class="k"></span><button data-k="v" id="camb">Camera</button><button data-k="r">Restart</button><button data-k="Escape">Menu</button></div>
+</div>
+<div id="big" aria-live="assertive"></div>
+<div id="menu"><div id="box" role="dialog" aria-label="Practice set-up">
+ <h1>Helix 17860 driver practice</h1><p>Your real TeamCode drives this robot<b id="code"></b>. Plug in the PS5 controller, press any button on it, then start.</p><p id="prob" class="warn"></p><p id="drive" class="k"></p>
+ <div class="cols"><div>
+  <h2>Practice</h2><div class="seg" id="mode"><button data-v="free">Free, no clock</button><button data-v="teleop">TeleOp 2:00</button><button data-v="match">Full match</button></div>
+  <h2>Alliance</h2><div class="seg" id="ally"><button class="r" data-v="red">Red</button><button class="b" data-v="blue">Blue</button></div>
+  <h2>Start place</h2><div class="seg" id="spot"><button data-v="near">Audience half</button><button data-v="far">Far half</button></div>
+  <h2><label for="selT">TeleOp</label></h2><select id="selT"></select>
+  <div id="autoBox"><h2><label for="selA">Auto</label></h2><select id="selA"></select></div>
+  <h2>Speed of time</h2><div class="seg" id="speed"><button data-v="1">1x real</button><button data-v="0.7">0.7x</button><button data-v="0.5">0.5x</button></div>
+  <h2>Last runs</h2><div id="runs"></div>
+ </div><div>
+  <h2>Make it match the real robot</h2><div id="nums"></div>
+  <label class="row" style="grid-template-columns:minmax(0,1fr) auto"><span>Perfect shot table for this sim</span><input type="checkbox" id="table" style="width:20px;height:20px"><small>On: the flywheel speed follows the distance. Off: your code uses one fixed speed, so you must stand at the right distance.</small></label>
+  <p id="shot" class="k" style="margin-top:6px"></p>
+  <details><summary>Keys and controller</summary><div class="keys" id="keys"></div></details>
+  <details id="skipB"><summary id="skipS"></summary><div id="skip" class="k" style="overflow-wrap:anywhere"></div></details>
+ </div></div>
+ <div class="foot"><button id="go">Start</button><button id="recomp">Reload my code</button><span id="padm" class="k"></span></div>
+</div></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

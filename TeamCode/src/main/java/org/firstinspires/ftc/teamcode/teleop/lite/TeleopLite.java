@@ -14,7 +14,7 @@ import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.*;
 
 /*
- * TELEOP LITE, build 27. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
+ * TELEOP LITE, build 28. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
  *
  * HOW IT AIMS, every loop:
  *   1. Camera picture -> center of the RAISED CELL as a point on the field (with the pose from when the picture was taken).
@@ -56,7 +56,7 @@ public abstract class TeleopLite extends OpMode {
     private Flywheel fw;
     private Power power;
     private Turret turret;
-    private Pose pose;
+    Pose pose;
     private MatchLog log;
     private final ElapsedTime clock = new ElapsedTime();
     private double[] me = new double[5];             // turret pivot now: x, y (mm), heading (rad), speed x, y (mm/s)
@@ -77,6 +77,7 @@ public abstract class TeleopLite extends OpMode {
     private final double[][] past = new double[32][];
     private int nPast;
     // driver
+    boolean feeding;                                 // the feeder runs = balls go out
     private boolean fixed, frozen, autoFire, aimed, flyWasOn;
     private String fixedName = "";
     private double fixedV, offTargetAt;
@@ -124,6 +125,7 @@ public abstract class TeleopLite extends OpMode {
         telemetry.addData("Pot", "%.3f V = %.0f deg  %s", turret.volts, turret.deg, potNote());
         telemetry.addData("Control Hub gyro", pose.hubNote());
         telemetry.addData("Pinpoint", Math.hypot(p[0], p[1]) < 50 ? "OK" : "NOT ZERO: INIT again. Still not zero: robot power OFF and ON");
+        moreTelemetry();
         telemetry.update();
     }
 
@@ -137,7 +139,7 @@ public abstract class TeleopLite extends OpMode {
         fw.setOn(true);
         presses();                                   // buttons held from INIT do not count
         clock.reset();
-        MatchLog.NOTE = "build 27 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM + " HUB_GYRO=" + pose.hubNote().split(":")[0].replace(' ', '_')
+        MatchLog.NOTE = "build 28 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM + " HUB_GYRO=" + pose.hubNote().split(":")[0].replace(' ', '_')
                 + " FRONT=" + Calib.V_FRONT + " RIGHT=" + Calib.V_RIGHT + " BACK=" + Calib.V_BACK;
         log = new MatchLog(red() ? "lite_red" : "lite_blue", LOG_COLUMNS);
     }
@@ -210,6 +212,8 @@ public abstract class TeleopLite extends OpMode {
                 : !known ? "TAGS GONE: HIVE tipped? Other side!  L2 = shoot anyway"
                 : !aimed && !frozen ? "aiming" : "flywheel speeding up";
 
+        feeding = feed;
+
         // ---------- intake + stagiu ----------
         double in = gamepad1.circle ? -1 : feed || l1 ? 1 : 0, st = gamepad1.circle ? -1 : feed || l2 ? 1 : 0;
         intake.setPower(in);
@@ -243,6 +247,7 @@ public abstract class TeleopLite extends OpMode {
                 : pose.lost ? "PINPOINT HEADING DEAD: camera + drive motors. Shoot standing still. Robot power OFF and ON"
                 : pose.fault ? "ODOMETRY FAULT" : "");
         telemetry.addData("Turret trim", "%+.1f deg  %s", trim, Math.abs(trim) > 8 ? "POT GEAR SLIPPED or bad FRONT: run ROBOT CALIBRATION" : "OK");
+        moreTelemetry();
         telemetry.addData("Loop", "%.1f ms   battery %.2f V", loopAvg, volts);
         telemetry.addData("Log", log.file.isEmpty() ? "NOT WRITING" : log.file);
         telemetry.update();
@@ -353,6 +358,15 @@ public abstract class TeleopLite extends OpMode {
         }
         searching &= slow && !fixed;                                         // driving: back to the point
     }
+
+    /** AUTO knows where the CELL is before the camera sees it. x, y as the pose. It still shoots only after the camera saw the tags. */
+    void aimAt(double x, double y) {
+        fx = x;
+        fy = y;
+        haveAim = true;
+    }
+
+    void moreTelemetry() { }                          // AUTO adds its own lines
 
     private void forget() {
         haveAim = searching = sure = false;
