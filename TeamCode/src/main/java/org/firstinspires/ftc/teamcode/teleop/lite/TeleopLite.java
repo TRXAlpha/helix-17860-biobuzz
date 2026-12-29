@@ -14,7 +14,7 @@ import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.*;
 
 /*
- * TELEOP LITE, build 24. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
+ * TELEOP LITE, build 25. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
  *
  * HOW IT AIMS, every loop:
  *   1. Camera picture -> center of the RAISED CELL as a point on the field (with the pose from when the picture was taken).
@@ -36,7 +36,7 @@ public abstract class TeleopLite extends OpMode {
     public static double kPos = 14;                  // deg/s of turret speed per deg of error. It shakes: down (10). It is late: up (18)
     public static double HOLD_DEG = 1.0;             // standing this close to the target: no push
     // ---- drive: speed at full power ----
-    public static double DRIVE_MM_S = 1550, DRIVE_DEG_S = 290;
+    public static double DRIVE_MM_S = 1550, DRIVE_DEG_S = 160;
     public static double PIVOT_FWD_MM = 70;          // turret pivot ahead of the Pinpoint's tracking point. MEASURE
     // ---- shooting ----
     public static double AIM_SIDE_MM = 120;          // on target = the ball passes this close to the middle (the CELL is 510 mm wide)
@@ -70,6 +70,7 @@ public abstract class TeleopLite extends OpMode {
     // TRIM: deg the turret really points left of its pot angle (the pot gear slipped). Learned while driving, kept in a file
     private double trim, trimCos, trimSin;
     private double[] mean;
+    static double COMPASS = 0.5;
     static double TRIM_MEMORY = 3e6;
     private double outX, outY;                       // direction from the middle of the HIVE to our CELL
     // the last 32 loops, so a picture uses the pose from when it was taken: ms, pivot x, y, camera direction (rad), its speed (deg/s)
@@ -136,7 +137,7 @@ public abstract class TeleopLite extends OpMode {
         fw.setOn(true);
         presses();                                   // buttons held from INIT do not count
         clock.reset();
-        MatchLog.NOTE = "build 24 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM
+        MatchLog.NOTE = "build 25 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM + " HUB_GYRO=" + pose.hubNote().split(":")[0].replace(' ', '_')
                 + " FRONT=" + Calib.V_FRONT + " RIGHT=" + Calib.V_RIGHT + " BACK=" + Calib.V_BACK;
         log = new MatchLog(red() ? "lite_red" : "lite_blue", LOG_COLUMNS);
     }
@@ -235,8 +236,10 @@ public abstract class TeleopLite extends OpMode {
         telemetry.addData("CELL", "%s  %d tags  %.0f cm", cellBase < 0 ? "none" : cellBase + "-" + (cellBase + 3), tags, aimDist);
         telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f  pot %.3f V  %s%s", turret.deg, target, err, turret.volts, potNote(),
                 resting ? "  STUCK" : "");
-        telemetry.addData("Robot", "%.0f mm/s  %.0f deg/s  %s", Math.hypot(me[3], me[4]), w, pose.frozen
-                ? "ODOMETRY FROZEN: aims with drive motors + camera. Check the Pinpoint wire" : pose.onHub ? "PINPOINT HEADING DEAD: uses the Control Hub gyro. Robot power OFF and ON"
+        telemetry.addData("Robot", "%.0f mm/s  %.0f deg/s  %s", Math.hypot(me[3], me[4]), w,
+                pose.frozen && !pose.dead ? "ODOMETRY FROZEN: aims with drive motors + camera. Check the Pinpoint wire"
+                : pose.onHub ? "PINPOINT HEADING DEAD: uses the Control Hub gyro. Robot power OFF and ON"
+                : pose.lost ? "PINPOINT HEADING DEAD: camera + drive motors. Shoot standing still. Robot power OFF and ON"
                 : pose.fault ? "ODOMETRY FAULT" : "");
         telemetry.addData("Turret trim", "%+.1f deg  %s", trim, Math.abs(trim) > 8 ? "POT GEAR SLIPPED or bad FRONT: run ROBOT CALIBRATION" : "OK");
         telemetry.addData("Loop", "%.1f ms   battery %.2f V", loopAvg, volts);
@@ -272,6 +275,13 @@ public abstract class TeleopLite extends OpMode {
         else if (!pose.frozen) learnTrim(then[1], then[2], qx, qy);
         double c = Math.cos(Math.toRadians(trim)), s = Math.sin(Math.toRadians(trim));
         double dx = then[1] + qx * c - qy * s - fx, dy = then[2] + qx * s + qy * c - fy;
+        if (pose.lost && !pose.blind && nPts > 3 && COMPASS > 0) {           // no heading: the CELL shows us where we look
+            double e = Math.atan2(fy - then[2], fx - then[1]) - Math.atan2(qy, qx) - Math.toRadians(trim);
+            e = COMPASS * AngleUnit.normalizeRadians(e);
+            pose.turnBy(e);
+            for (double[] q : past) if (q != null) q[3] += e;
+            return true;
+        }
         // Pinpoint dead (pose.lost): only the newest picture counts. X or Y stuck: mostly the newest.
         // The CELL stands still: average the pictures. One that is far off moves the point only a little
         double part = cell.fromLowered ? 0.1 : slow ? 0.2 : 0.3, far = Math.max(1, Math.hypot(dx, dy));

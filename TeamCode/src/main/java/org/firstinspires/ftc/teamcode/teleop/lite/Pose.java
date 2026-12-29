@@ -10,6 +10,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.*;
  *  Pinpoint never makes it jump. The drive model (drive powers -> speed) fills the holes and looks ahead. */
 class Pose {
     double x, y, head, v, side, turn;                // tracking point, heading, speed forward / to the left, turn speed
+    boolean blind;                                   // X or Y is stuck
     boolean frozen, lost, fault;                           // a Pinpoint number is stuck, the heading is stuck, the Pinpoint reports an error
     final double[] raw = new double[3];              // the last good Pinpoint numbers: X, Y, heading
     private final double[] same = new double[3];     // how far the robot must have moved while this number stayed the same
@@ -25,9 +26,13 @@ class Pose {
     private Quaternion q0;
     private double hubAt, hubTurn, pinTurn, lastPin; // hub heading at the last good read; what both gyros turned in the last seconds
     private int loops;
+    boolean dead;                                    // the drive motors turn the robot, but the Pinpoint does not see it
+    private double mustTurn, didTurn;
 
     Pose(HardwareMap hw) {
-        hub = hw.tryGet(IMU.class, "imu");
+        IMU found = hw.tryGet(IMU.class, "imu");
+        if (found == null) for (IMU any : hw.getAll(IMU.class)) found = any;             // it may have another name
+        hub = found;
         if (hub != null) hub.initialize(new IMU.Parameters(new RevHubOrientationOnRobot(     // any mounting works: see hubYaw()
                 RevHubOrientationOnRobot.LogoFacingDirection.UP, RevHubOrientationOnRobot.UsbFacingDirection.FORWARD)));
         odo = hw.get(GoBildaPinpointDriver.class, "pinpoint");
@@ -55,11 +60,17 @@ class Pose {
     }
 
     /** Both gyros must turn the same. The Pinpoint turns much less than the hub = it is dead: use the hub from now on. */
-    private void compareGyros(double pin, double dt) {
+    private void compareGyros(double pin, double power, double dt) {
         double step = AngleUnit.normalizeRadians(pin - lastPin);
         lastPin = pin;
+        boolean real = Math.abs(step) < 12 * dt + 0.02;
+        // Tested on the logs of 29 Dec: finds all 5 runs with a dead heading, no false alarm in the 5 good ones
+        if (Math.abs(power) > 0.4) mustTurn += Math.abs(modelTurn) * dt;     // a weak push may be too little to turn at all
+        mustTurn = mustTurn * (1 - dt / 4);
+        didTurn = (didTurn + (real ? Math.abs(step) : 0)) * (1 - dt / 4);
+        if (mustTurn > 0.45) dead = didTurn < (dead ? 0.5 : 0.1) * mustTurn;
         if (hub == null) return;
-        if (Math.abs(step) < 12 * dt + 0.02) pinTurn += step;
+        if (real) pinTurn += step;
         if (onHub || loops++ % 3 == 0) {                                     // reading the hub costs time: every 3rd loop is enough
             double now = hubYaw();
             hubTurn += AngleUnit.normalizeRadians(now - hubHead);
@@ -78,11 +89,11 @@ class Pose {
     /** Every loop. forward, left = the drive powers, as a part of 12 V. */
     void read(double dt, double forward, double left) {
         double[] now = pinpoint(), move = new double[3];
-        compareGyros(now[2], dt);
+        compareGyros(now[2], left, dt);
         double pinMid = raw[2] + AngleUnit.normalizeRadians(now[2] - raw[2]) / 2;            // X and Y are counted along this heading
         fault = odo.getDeviceStatus().name().startsWith("FAULT");
-        goalV = TeleopLite.dry(forward, 0.14) * TeleopLite.DRIVE_MM_S * fast;
-        goalTurn = TeleopLite.dry(left, 0.30) * Math.toRadians(TeleopLite.DRIVE_DEG_S) * spin;
+        goalV = TeleopLite.dry(forward, 0.15) * TeleopLite.DRIVE_MM_S * fast;
+        goalTurn = TeleopLite.dry(left, 0.20) * Math.toRadians(TeleopLite.DRIVE_DEG_S) * spin;
         modelV = soon(modelV, goalV, dt);
         modelTurn = soon(modelTurn, goalTurn, dt);
         span += dt;
@@ -92,11 +103,13 @@ class Pose {
         frozen = false;
         for (int i = 0; i < 3; i++) {
             move[i] = i < 2 ? now[i] - raw[i] : AngleUnit.normalizeRadians(now[i] - raw[i]);
-            same[i] = move[i] == 0 ? same[i] + Math.abs(model[i]) * dt : 0;
+            boolean weak = i == 2 && Math.abs(left) < 0.4;                     // too weak to be sure that it turns
+            same[i] = move[i] != 0 ? 0 : weak ? same[i] : same[i] + Math.abs(model[i]) * dt;
             if (i == 2 && onHub) move[i] = AngleUnit.normalizeRadians(hubHead - hubAt);
-            else if (same[i] > (i < 2 ? 120 : 0.1)) { move[i] = model[i] * span; frozen = true; }
+            else if (same[i] > (i < 2 ? 120 : 0.1) || i == 2 && dead) { move[i] = model[i] * span; frozen = true; }
         }
-        lost = same[2] > 0.1 && !onHub;
+        lost = (same[2] > 0.1 || dead) && !onHub;
+        blind = same[0] > 120 || same[1] > 120;
         if (frozen && !was) { keepX = x0; keepY = y0; }
         if (was && !frozen && Math.hypot(move[0], move[1]) < 30) { x0 = keepX; y0 = keepY; }     // it was a wall: we stood still
         // 2. ONE RULE: faster than the robot can go = a bad read. Go on with the last speeds. 3 in a row = the Pinpoint started again.
@@ -119,6 +132,9 @@ class Pose {
         hubAt = hubHead;
         span = bad = 0;
     }
+
+    /** No heading, but X and Y are fine: the camera is the compass. */
+    void turnBy(double a) { head += a; head0 += a; }
 
     /** The turret pivot t seconds from now, if the sticks stay: {x, y, heading, speed x, speed y}. */
     double[] ahead(double t) {
