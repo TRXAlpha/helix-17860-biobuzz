@@ -14,7 +14,7 @@ import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.*;
 
 /*
- * TELEOP LITE, build 30. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
+ * TELEOP LITE, build 31. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
  *
  * HOW IT AIMS, every loop:
  *   1. Camera picture -> center of the RAISED CELL as a point on the field (with the pose from when the picture was taken).
@@ -77,6 +77,7 @@ public abstract class TeleopLite extends OpMode {
     private final double[][] past = new double[32][];
     private int nPast;
     // driver
+    boolean nonStop;                                 // AUTO: after the first ball the feeder does not wait for the flywheel any more
     boolean feeding;                                 // the feeder runs = balls go out
     private boolean fixed, frozen, autoFire, aimed, flyWasOn;
     private String fixedName = "";
@@ -139,7 +140,7 @@ public abstract class TeleopLite extends OpMode {
         fw.setOn(true);
         presses();                                   // buttons held from INIT do not count
         clock.reset();
-        MatchLog.NOTE = "build 30 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM + " HUB_GYRO=" + pose.hubNote().split(":")[0].replace(' ', '_')
+        MatchLog.NOTE = "build 31 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM + " HUB_GYRO=" + pose.hubNote().split(":")[0].replace(' ', '_')
                 + " FRONT=" + Calib.V_FRONT + " RIGHT=" + Calib.V_RIGHT + " BACK=" + Calib.V_BACK;
         log = new MatchLog(red() ? "lite_red" : "lite_blue", LOG_COLUMNS);
     }
@@ -203,7 +204,7 @@ public abstract class TeleopLite extends OpMode {
         if (aimed) open *= 1.4;                      // once on target: a wobble may be bigger
         if (!known || turret.bad > 1 || Math.abs(err) > open) offTargetAt = now;
         aimed = now - offTargetAt >= 60;
-        boolean ready = (aimed || frozen) && fw.isAtSpeed(), feed = ready && (r2 || autoFire && (tags > 0 || fixed));
+        boolean ready = (aimed || frozen) && fw.isAtSpeed(), feed = ready && (r2 || autoFire && (tags > 0 || fixed)) || nonStop && feeding && r2;
         String why = !fw.isOn() ? "flywheel OFF (Square)"
                 : ready ? "FIRE"
                 : !known && now - lastPicture > 1000 ? "NO CAMERA: Touchpad = FIXED FRONT"

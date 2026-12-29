@@ -9,11 +9,11 @@ import sim.World;
 public class Auto {
     public static void main(String[] a) throws Exception {
         int n = a.length > 0 ? Integer.parseInt(a[0]) : 20; boolean show = a.length > 1; double bad = Double.parseDouble(System.getProperty("start", "15")); int kind = Integer.getInteger("kind", 0); double volt = Double.parseDouble(System.getProperty("volt", "0"));
-        for (String q : new String[]{"JIGGLE", "GARDEN_Y", "SLOW", "PARK_AT_S", "JIGGLES"}) if (System.getProperty(q) != null) { Field w = Class.forName("org.firstinspires.ftc.teamcode.teleop.lite.AutoAudience").getField(q); if (w.getType() == int.class) w.setInt(null, Integer.getInteger(q)); else w.setDouble(null, Double.parseDouble(System.getProperty(q))); }     // -DJIGGLES=2: try another number
+        for (String q : new String[]{"JIGGLE", "GARDEN_Y", "SLOW", "PARK_AT_S", "JIGGLES", "FEED_S", "NON_STOP"}) if (System.getProperty(q) != null) { Field w = Class.forName("org.firstinspires.ftc.teamcode.teleop.lite.AutoAudience").getField(q); if (w.getType() == boolean.class) w.setBoolean(null, Boolean.getBoolean(q)); else if (w.getType() == int.class) w.setInt(null, Integer.getInteger(q)); else w.setDouble(null, Double.parseDouble(System.getProperty(q))); }     // -DJIGGLES=2: try another number
         Sim.init(); double voc = volt > 0 ? volt : P.VOC; double[] sum = new double[9]; int parks = 0; Random r = new Random(Long.getLong("seed", 1));
         for (int i = 0; i < n; i++) {
             Sim.blue = i % 2 == 1; P.VOC = voc - 0.5 * r.nextDouble(); World.freezeAt = 1e18;
-            Class<?> k = Class.forName("org.firstinspires.ftc.teamcode.teleop.lite.AutoAudience" + (Sim.blue ? "Blue" : "Red"));
+            Class<?> k = Class.forName("org.firstinspires.ftc.teamcode.teleop.lite." + (Sim.blue ? "AutoFarBlue" : "AutoAudienceRed"));
             Sim.play("match", null, "", k, "auto"); double dx = (r.nextDouble() * 2 - 1) * bad / 1000, dh = Math.toRadians((r.nextDouble() * 2 - 1) * bad / 10), dy = r.nextDouble() * bad / 1000 * (Sim.blue ? -1 : 1);
             Sim.ph.placeRobot(Sim.ph.rx + dx, Sim.ph.ry + dy + (Sim.blue ? -0.42 : 0.42) * Math.abs(dh), Sim.ph.rh + dh); World.odoLift();
             if (kind > 0) { World.freezeKind = kind; World.freezeAt = World.t + 1.0; }

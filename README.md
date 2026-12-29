@@ -15,7 +15,7 @@ Codul opreste turela putin inainte de limite: 0.57 V si 1.91 V.
 Drive to each point, let the sticks go, press X. D-pad up / down = other point, O = delete. Hold Triangle = drive test (2 m free, 16 s).
 Files: `FIRST/lite_logs/points_red_*` or `points_blue_*` (.txt = points, .csv = every loop). Test in the sim: `sim/points.sh`.
 
-## AUTO AUDIENCE RED / BLUE: shoot 4, GARDEN, shoot from the other side, PARK
+## AUTO RED AUDIENCE / AUTO BLUE FAR (the same auto for the other side): shoot 4, GARDEN, shoot from the other side, PARK
 - Start: **left side flat on the audience wall, intake toward the GARDEN, front at the end of the red GARDEN tape** (584 mm from the left wall).
 - BLUE is RED turned by 180 deg: left side flat on the far wall, intake toward the blue GARDEN, front at the end of the blue tape.
 - All points are at the top of `teleop/lite/AutoAudience.java` (also on the Dashboard): mm, 0 0 = bottom left corner seen from the audience.

@@ -6,7 +6,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 
 /**
- * AUTO AUDIENCE: shoot 4, take the GARDEN, shoot from the other side of the HIVE (it tipped), PARK.
+ * AUTO RED AUDIENCE + AUTO BLUE FAR (the same auto, BLUE has its GARDEN at the far wall): shoot 4, take the GARDEN, shoot from the other side of the HIVE (it tipped), PARK.
  * It is the TeleOp with a robot at the sticks: turret, camera, flywheel, power limit, dead-Pinpoint backup and log are the TeleOp's own code.
  *
  * FIELD NUMBERS: mm, seen from the audience. 0, 0 = bottom left corner, x = right, y = away from the audience. Heading: 0 = right, 90 = away.
@@ -27,7 +27,8 @@ public abstract class AutoAudience extends TeleopLite {
     public static double SHOOT2_X = 850, SHOOT2_Y = 3150;           // measured: 910, 3246 = flat on the far wall and beside the far FLOWER. This is 10 cm safer
     public static double PARK_X = 445, PARK_Y = 3065;                 // front at the left wall, partly in the LOADING ZONE
     public static double CELL_X = 1505, CELL_Y = 1430;                // the CELL that is up at the start: the turret goes there at once
-    public static double FEED_S = 2.4, SHOOT_MAX_S = 6;               // this long with the feeder on = 4 balls are out. Not on target: give up after SHOOT_MAX_S
+    public static boolean NON_STOP = true;                            // intake + stagiu at full power until all balls are out. false = wait for the flywheel before every ball
+    public static double FEED_S = 2.0, SHOOT_MAX_S = 6;               // this long with the feeder on = 4 balls are out. Not on target: give up after SHOOT_MAX_S
     public static double FAST = 1000, SLOW = 350, TURN = 140;         // mm/s, deg/s
     public static double COAST_S = 0.15;                              // log of 29 Dec: 75 mm after 500 mm/s
     public static double PARK_AT_S = 25;                              // from now on nothing counts but the PARK
@@ -42,6 +43,7 @@ public abstract class AutoAudience extends TeleopLite {
 
     @Override
     public void start() {
+        nonStop = NON_STOP;
         super.start();
         double[] c = toStart(CELL_X, CELL_Y);
         aimAt(c[0], c[1]);
