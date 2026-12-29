@@ -28,7 +28,7 @@ The logs with their motor powers and volts drive the sim robot blind. Part of th
 | Turns around a point ... ahead of the drive wheels | about 85 mm | 0 | 50-75 mm |
 | Flywheel speed, typical miss | | 61 ticks/s | 9 ticks/s |
 | Turret after 0.5 s blind, typical miss | | 2.5 deg | 2.2 deg |
-| Camera sees the tags at 1.7 / 1.9 / 2.3 m | 69 / 41 / 1 % | 100 % up to 3.5 m | about 89 / 52 / 0 % |
+| Camera sees the tags at 1.7 / 1.9 / 2.1 m | 69 / 41 / 15 % | 100 % up to 3.5 m | 89 / 52 / 35 % (still a bit too good) |
 | AUTO RED AUDIENCE: balls from the GARDEN, time left | all 4, 6 s | 1-2, 6 s | 4, 6 s |
 
 Drive, blind: 3.6 cm off after 0.6 s, 17 cm after 2 s (real robots also hit walls, balls and people: a simple formula is not better).
