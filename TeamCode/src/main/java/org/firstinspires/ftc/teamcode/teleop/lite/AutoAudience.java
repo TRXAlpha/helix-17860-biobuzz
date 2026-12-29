@@ -11,18 +11,18 @@ import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
  *
  * FIELD NUMBERS: mm, seen from the audience. 0, 0 = bottom left corner, x = right, y = away from the audience. Heading: 0 = right, 90 = away.
  * The point is the Pinpoint's: the middle between the drive wheels. Measured with AUTO POINTS on 29 Dec (red).
- * BLUE is RED turned by 180 deg (the field is made like that): it starts in the far right corner.
+ * BLUE is RED turned by 180 deg (the field is made like that): it starts at the far wall, at the end of the blue GARDEN tape.
  *
- * START: back flat on the audience wall, front away from it, the left side of the robot START_X - 237 mm from the left wall. Turret: any way you like.
- * NOT in the corner: the 4 GARDEN POLLEN lie there.
+ * START (photo of 29 Dec): left side flat on the audience wall, intake toward the GARDEN, front at the end of the red GARDEN tape.
+ * Turret: any way you like, best to the right (toward the HIVE).
  */
 @Config
 public abstract class AutoAudience extends TeleopLite {
-    public static double START_X = 880, START_Y = 66;                 // 66 = drive axle to the back of the robot
-    public static double SHOOT1_Y = 265;                              // off the wall (LEAVE), shoot, turn: the back corners need 250
+    public static double START_X = 990, START_Y = 237, START_H = 180; // 237 = half the robot. AUTO POINTS said 986, 227, 180 (SHOOT 1)
     public static double GARDEN_X = 395, GARDEN_Y = 240;              // the end of the GARDEN: front at the left wall, left side along the audience wall
-    public static double JIGGLE = 250;                                // mm back and forward again, for the balls that did not go in. 0 = off
-    public static double TURN_X = 650;                                // back up to here, then turn away from the wall
+    public static double JIGGLE = 250;                                // mm back and forward again, for the balls that did not go in
+    public static int JIGGLES = 1;                                    // how many times
+    public static double TURN_X = 650, TURN_Y = 275;                               // back up to here, then turn away from the wall
     public static double MID_X = 650, MID_Y = 1530;                   // between the red FLOWER and the HIVE frame
     public static double SHOOT2_X = 850, SHOOT2_Y = 3150;           // measured: 910, 3246 = flat on the far wall and beside the far FLOWER. This is 10 cm safer
     public static double PARK_X = 445, PARK_Y = 3065;                 // front at the left wall, partly in the LOADING ZONE
@@ -36,8 +36,9 @@ public abstract class AutoAudience extends TeleopLite {
     private final ElapsedTime time = new ElapsedTime();
     private final ElapsedTime stepTime = new ElapsedTime();
     int step;
+    private int jiggles;
     private double fed, lastT, fromX, fromY, stillFor, kick, lastHead;
-    private String what = "INIT. Start place: back flat on the audience wall (BLUE: on the far wall), see AutoAudience.java";
+    private String what = "INIT. START: left side on the wall, intake toward the GARDEN, front at the end of the GARDEN tape";
 
     @Override
     public void start() {
@@ -46,7 +47,7 @@ public abstract class AutoAudience extends TeleopLite {
         double[] c = toStart(CELL_X, CELL_Y);
         aimAt(c[0], c[1]);
         time.reset();
-        next(0);
+        next(1);
     }
 
     @Override
@@ -66,13 +67,10 @@ public abstract class AutoAudience extends TeleopLite {
 
     private void steps(double dt) {
         switch (step) {
-            case 0:  say("off the wall");       if (drive(START_X, SHOOT1_Y, 700, dt)) next(1); break;
-            case 1:  say("shoot 1");            if (shoot(dt)) next(2); break;
-            case 2:  say("turn to the GARDEN"); if (turn(180, dt)) next(3); break;
-            case 3:  say("GARDEN");             pad.left_bumper = true; if (drive(GARDEN_X, GARDEN_Y, SLOW, dt)) next(JIGGLE > 0 ? 4 : 6); break;
-            case 4:  say("GARDEN: back");       pad.left_bumper = true; if (drive(GARDEN_X + JIGGLE, GARDEN_Y, 600, dt)) next(5); break;
-            case 5:  say("GARDEN: again");      pad.left_bumper = true; if (drive(GARDEN_X, GARDEN_Y, SLOW, dt)) next(6); break;
-            case 6:  say("back up");            pad.left_bumper = true; if (drive(TURN_X, SHOOT1_Y, 700, dt)) next(7); break;
+            case 1:  say("shoot 1");            if (shoot(dt)) next(3); break;
+            case 3:  say("GARDEN");             pad.left_bumper = true; if (drive(GARDEN_X, GARDEN_Y, SLOW, dt)) next(jiggles++ < JIGGLES ? 4 : 6); break;
+            case 4:  say("GARDEN: back");       pad.left_bumper = true; if (drive(GARDEN_X + JIGGLE, GARDEN_Y, 600, dt)) next(3); break;
+            case 6:  say("back up");            pad.left_bumper = true; if (drive(TURN_X, TURN_Y, 700, dt)) next(7); break;
             case 7:  say("turn away");          if (turn(90, dt)) next(8); break;
             case 8:  say("past the HIVE");      if (drive(MID_X, MID_Y, FAST, true, dt)) next(9); break;
             case 9:  say("to SHOOT 2");         if (drive(SHOOT2_X, SHOOT2_Y, FAST, dt)) next(10); break;
@@ -158,10 +156,14 @@ public abstract class AutoAudience extends TeleopLite {
 
     /** Where we are on the field: x, y, heading. BLUE sees the field from its own side, so its numbers are the same. */
     double[] field() {
-        return new double[]{START_X - pose.y, START_Y + pose.x, 90 + Math.toDegrees(pose.head)};
+        double c = Math.cos(Math.toRadians(START_H)), k = Math.sin(Math.toRadians(START_H));
+        return new double[]{START_X + pose.x * c - pose.y * k, START_Y + pose.x * k + pose.y * c, START_H + Math.toDegrees(pose.head)};
     }
 
-    private double[] toStart(double x, double y) { return new double[]{y - START_Y, START_X - x}; }
+    private double[] toStart(double x, double y) {
+        double c = Math.cos(Math.toRadians(START_H)), k = Math.sin(Math.toRadians(START_H)), dx = x - START_X, dy = y - START_Y;
+        return new double[]{dx * c + dy * k, dy * c - dx * k};
+    }
 
     private void say(String s) { what = s; }
 

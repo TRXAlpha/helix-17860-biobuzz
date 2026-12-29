@@ -16,7 +16,7 @@ Drive to each point, let the sticks go, press X. D-pad up / down = other point, 
 Files: `FIRST/lite_logs/points_red_*` or `points_blue_*` (.txt = points, .csv = every loop). Test in the sim: `sim/points.sh`.
 
 ## AUTO AUDIENCE RED / BLUE: shoot 4, GARDEN, shoot from the other side, PARK
-- Start: back flat on the audience wall, front away from it, **left side of the robot 643 mm from the left wall**. Not in the corner: the 4 GARDEN POLLEN lie there.
-- BLUE is RED turned by 180 deg: back flat on the far wall, in the far right part, the left side of the robot 643 mm from the right wall.
+- Start: **left side flat on the audience wall, intake toward the GARDEN, front at the end of the red GARDEN tape** (584 mm from the left wall).
+- BLUE is RED turned by 180 deg: left side flat on the far wall, intake toward the blue GARDEN, front at the end of the blue tape.
 - All points are at the top of `teleop/lite/AutoAudience.java` (also on the Dashboard): mm, 0 0 = bottom left corner seen from the audience.
 - In the 3D sim: `sim3d/start.bat`, MATCH, choose the auto. Many runs with errors: `sim3d/check.sh auto 40` (`JOPT="-Dstart=30 -Dkind=3"`).

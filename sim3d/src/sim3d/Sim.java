@@ -247,13 +247,13 @@ public class Sim {
             else { b.at((k == 0 ? -1 : 1) * (H + 0.35), (k == 0 ? -1 : 1) * (-0.4 + (i - 3) * 0.13), q); b.state = Phys.WAITING; }
         }
         double sx = blue ? 1 : -1, y = (spot == 0 ? -1 : 1) * 0.30;
-        double[] at = phase == AUTO ? startOf(autoC) : null;       // an auto that knows its start place (START_X, START_Y: mm from the corner, front away from the audience)
-        if (at != null) ph.placeRobot(sx * (H - at[0]), sx * (H - at[1]), blue ? -Math.PI / 2 : Math.PI / 2); else ph.placeRobot(sx * (H - P.REAR - 0.004), y, blue ? Math.PI : 0);
+        double[] at = phase == AUTO ? startOf(autoC) : null;       // an auto that knows its start place (START_X, START_Y, START_H: mm from the corner, deg)
+        if (at != null) ph.placeRobot(sx * (H - at[0]), sx * (H - at[1]), at[2] + (blue ? Math.PI : 0)); else ph.placeRobot(sx * (H - P.REAR - 0.004), y, blue ? Math.PI : 0);
         World.odoLift();
         World.potV = V_FRONT; potW = 0; World.fly = 0; used = 0; World.vbat = P.VOC; Arrays.fill(turCmd, 0); World.llLatest = null; pend.clear();
         shots = hits = picked = spat = 0; tipT.clear(); lastTips[0] = lastTips[1] = 0; unlocked = 0; hpWait = 0; lastShot = ""; travel = 0; autoTips = 0; left = false; autoPark = false; missShort = missLong = missSide = missOther = missOut = 0;
     }
-    static double[] startOf(Class<?> k) { try { return new double[]{k.getField("START_X").getDouble(null) / 1000, k.getField("START_Y").getDouble(null) / 1000}; } catch (Exception | NoClassDefFoundError e) { return null; } }
+    static double[] startOf(Class<?> k) { try { return new double[]{k.getField("START_X").getDouble(null) / 1000, k.getField("START_Y").getDouble(null) / 1000, Math.toRadians(k.getField("START_H").getDouble(null))}; } catch (Exception | NoClassDefFoundError e) { return null; } }
     public static void init() { P.load(new File(HOME, "robot.properties")); slipStart(); ph.setup(); solveShot(); resetField(); }
 
     /** Practice: 4 POLLEN from the floor go into the robot. */
