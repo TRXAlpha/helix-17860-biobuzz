@@ -28,7 +28,7 @@ public abstract class AutoAudience extends TeleopLite {
     public static double PARK_X = 445, PARK_Y = 3065;                 // front at the left wall, partly in the LOADING ZONE
     public static double CELL_X = 1505, CELL_Y = 1430;                // the CELL that is up at the start: the turret goes there at once
     public static boolean NON_STOP = true;                            // intake + stagiu at full power until all balls are out. false = wait for the flywheel before every ball
-    public static double FEED_S = 2.0, SHOOT_MAX_S = 6;               // this long with the feeder on = 4 balls are out. Not on target: give up after SHOOT_MAX_S
+    public static double FEED_S = 4.0, SHOOT_MAX_S = 6;               // this long with the feeder on = 4 balls are out. Not on target: give up after SHOOT_MAX_S
     public static double FAST = 1000, SLOW = 350, TURN = 140;         // mm/s, deg/s
     public static double COAST_S = 0.15;                              // log of 29 Dec: 75 mm after 500 mm/s
     public static double PARK_AT_S = 25;                              // from now on nothing counts but the PARK
