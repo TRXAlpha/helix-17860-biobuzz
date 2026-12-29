@@ -1,0 +1,11 @@
+points_red: mm, deg, 0 0 0 = the start place
+SHOOT 1: x 3193  y -425  h 3.6  pot 1.467
+GARDEN: start to collect: x 2933  y -104  h 89.6  pot 1.467
+GARDEN: end: -
+SHOOT 2: -
+PARK: -
+CORNER audience left: -
+CORNER audience right: -
+CORNER far right: -
+CORNER far left: -
+BACK AT START: -

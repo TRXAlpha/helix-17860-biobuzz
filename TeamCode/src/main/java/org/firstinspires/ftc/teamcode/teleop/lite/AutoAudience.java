@@ -35,17 +35,18 @@ public abstract class AutoAudience extends TeleopLite {
 
     final Gamepad pad = new Gamepad();                                // the sticks the auto moves
     private final ElapsedTime time = new ElapsedTime();
-    private final ElapsedTime stepTime = new ElapsedTime();
+    final ElapsedTime stepTime = new ElapsedTime();
     int step;
     private int jiggles;
     private double fed, lastT, fromX, fromY, stillFor, kick, lastHead;
-    private String what = "INIT. START: left side on the wall, intake toward the GARDEN, front at the end of the GARDEN tape";
+    String what = "INIT. The start place: see the README";
 
     @Override
     public void start() {
         nonStop = NON_STOP;
         super.start();
-        double[] c = toStart(CELL_X, CELL_Y);
+        double[] c = cell();
+        c = toStart(c[0], c[1]);
         aimAt(c[0], c[1]);
         time.reset();
         next(1);
@@ -57,15 +58,24 @@ public abstract class AutoAudience extends TeleopLite {
         lastT = t;
         pad.left_stick_y = pad.right_stick_x = pad.right_trigger = 0;
         pad.left_bumper = false;
-        if (pose.gone > 10 && step > 1 && step != 10) step = 98;      // no Pinpoint data at all: never drive blind. It shot already, now it stands still
+        if (pose.gone > 10 && step > 1 && step != 10 && step != 14) step = 98;      // no Pinpoint data at all: never drive blind. It shot already, now it stands still
         if (t > 29.8) step = 99;                                      // the end of AUTO: stand still
-        else if (t > PARK_AT_S && step == 10) next(11);
-        else if (t > PARK_AT_S - 8 && step < 6) next(6);              // very late: go to the other side with what we have
+        else late(t);
         steps(dt);
         super.loop();
     }
 
-    private void steps(double dt) {
+    // ---------- the plan. AutoFar has its own ----------
+
+    double[] place() { return new double[]{START_X, START_Y, START_H}; }
+    double[] cell() { return new double[]{CELL_X, CELL_Y}; }
+
+    void late(double t) {
+        if (t > PARK_AT_S && step == 10) next(11);
+        else if (t > PARK_AT_S - 8 && step < 6) next(6);              // very late: go to the other side with what we have
+    }
+
+    void steps(double dt) {
         switch (step) {
             case 1:  say("shoot 1");            if (shoot(dt)) next(3); break;
             case 3:  say("GARDEN");             pad.left_bumper = true; if (drive(GARDEN_X, GARDEN_Y, SLOW, dt)) next(jiggles++ < JIGGLES ? 4 : 6); break;
@@ -83,7 +93,7 @@ public abstract class AutoAudience extends TeleopLite {
         }
     }
 
-    private void next(int s) {
+    void next(int s) {
         step = s;
         stepTime.reset();
         fed = stillFor = kick = 0;
@@ -95,10 +105,10 @@ public abstract class AutoAudience extends TeleopLite {
     // ---------- moves: they set the sticks and say true when they are done ----------
 
     /** Drive on the line from where this step began to a point, forward or backward, what is nearer. It turns first if it looks far to the side. */
-    private boolean drive(double x, double y, double speed, double dt) { return drive(x, y, speed, false, dt); }
+    boolean drive(double x, double y, double speed, double dt) { return drive(x, y, speed, false, dt); }
 
     /** through = do not stop there, only pass by. */
-    private boolean drive(double x, double y, double speed, boolean through, double dt) {
+    boolean drive(double x, double y, double speed, boolean through, double dt) {
         double[] f = field();
         double lx = x - fromX, ly = y - fromY, all = Math.max(1, Math.hypot(lx, ly));
         lx /= all;
@@ -122,7 +132,7 @@ public abstract class AutoAudience extends TeleopLite {
     }
 
     /** Turn on the spot to a field heading. */
-    private boolean turn(double heading, double dt) {
+    boolean turn(double heading, double dt) {
         double off = AngleUnit.normalizeDegrees(heading - field()[2]);
         if (Math.abs(off) < 2.5 && Math.abs(Math.toDegrees(pose.turn)) < 25 || stepTime.seconds() > 4) return true;
         spin(off, dt);
@@ -146,7 +156,7 @@ public abstract class AutoAudience extends TeleopLite {
     private static double dry2(double u, double friction) { return u <= 0 ? 0 : friction + u * (1 - friction); }
 
     /** R2 until the balls are out. The TeleOp decides when it really shoots: on target, right speed, tags seen. */
-    private boolean shoot(double dt) {
+    boolean shoot(double dt) {
         pad.right_trigger = 1;
         if (feeding) fed += dt;
         return fed > FEED_S || stepTime.seconds() > SHOOT_MAX_S && !feeding;
@@ -156,19 +166,21 @@ public abstract class AutoAudience extends TeleopLite {
 
     /** Where we are on the field: x, y, heading. BLUE sees the field from its own side, so its numbers are the same. */
     double[] field() {
-        double c = Math.cos(Math.toRadians(START_H)), k = Math.sin(Math.toRadians(START_H));
-        return new double[]{START_X + pose.x * c - pose.y * k, START_Y + pose.x * k + pose.y * c, START_H + Math.toDegrees(pose.head)};
+        double[] p = place();
+        double c = Math.cos(Math.toRadians(p[2])), k = Math.sin(Math.toRadians(p[2]));
+        return new double[]{p[0] + pose.x * c - pose.y * k, p[1] + pose.x * k + pose.y * c, p[2] + Math.toDegrees(pose.head)};
     }
 
-    private double[] toStart(double x, double y) {
-        double c = Math.cos(Math.toRadians(START_H)), k = Math.sin(Math.toRadians(START_H)), dx = x - START_X, dy = y - START_Y;
+    double[] toStart(double x, double y) {
+        double[] p = place();
+        double c = Math.cos(Math.toRadians(p[2])), k = Math.sin(Math.toRadians(p[2])), dx = x - p[0], dy = y - p[1];
         return new double[]{dx * c + dy * k, dy * c - dx * k};
     }
 
     @Override
     Gamepad sticks() { return pad; }
 
-    private void say(String s) { what = s; }
+    void say(String s) { what = s; }
 
     @Override
     void moreTelemetry() {

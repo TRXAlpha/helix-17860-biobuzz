@@ -20,3 +20,10 @@ Files: `FIRST/lite_logs/points_red_*` or `points_blue_*` (.txt = points, .csv = 
 - BLUE is RED turned by 180 deg: left side flat on the far wall, intake toward the blue GARDEN, front at the end of the blue tape.
 - All points are at the top of `teleop/lite/AutoAudience.java` (also on the Dashboard): mm, 0 0 = bottom left corner seen from the audience.
 - In the 3D sim: `sim3d/start.bat`, MATCH, choose the auto. Many runs with errors: `sim3d/check.sh auto 40` (`JOPT="-Dstart=30 -Dkind=3"`).
+
+## AUTO RED FAR / AUTO BLUE AUDIENCE: the other side of the HIVE. Wait for the tip, shoot 4, PARK
+- **It scores only after the partner tips the HIVE.** On this side the CELL is down at the start.
+- Start (red): **intake flat on the far wall, between the corner and the FLOWER, left side of the robot 58 cm from the left wall.** BLUE = turned by 180 deg: audience wall, right corner.
+- The CELL comes up: 4 s of shooting, off the wall, turn, backward into the LOADING ZONE (intake to the field). About 7.5 s after the tip it is done.
+- No tip until 23.5 s: PARK, the 4 POLLEN stay in for the TeleOp.
+- Points: top of `teleop/lite/AutoFar.java`. Sim: `JOPT="-Dfar=true -Dtip=4" sim3d/check.sh auto 40` (a partner puts 4 in at second 4; 99 = no partner).
