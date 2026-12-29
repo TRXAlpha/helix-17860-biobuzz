@@ -65,7 +65,7 @@ public class World {
         return Math.max(0, Math.min(3.3, v)); }
 
     // ---- Pinpoint: pose since the last reset / setPosition, with a very small drift ----
-    private static double x, y, h, rx, ry, rh;                     // x y h = what it says now, r* = what the code read last
+    private static double x, y, h, rx, ry, rh, fx, fy;                     // x y h = what it says now, r* = what the code read last
     private static double lx, ly, lh; private static boolean first = true;
     /** Called every physics step with the true pose (mm, rad). */
     public static void odoMove(double X, double Y, double H) {
@@ -84,16 +84,17 @@ public class World {
     public static void sdkPads() { if (running == null || running.gamepad1 == pad || running.gamepad1 == null) return;
         try { for (java.lang.reflect.Field f : Gamepad.class.getFields()) f.set(running.gamepad1, f.get(pad)); } catch (IllegalAccessException e) { throw new RuntimeException(e); } }
     public static double volts() { if (Math.random() < 0.5) sdkPads(); return vbat; }
-    public static void odoRead() { sdkPads(); if (freezeAt < 0 && sim3d.P.ODO_FREEZE_MIN > 0 && soon(t - tOdo, sim3d.P.ODO_FREEZE_MIN * 60)) freezeAt = t; if (freezeAt > 0 && freezeKind < 0) freezeKind = trouble.nextInt(3);
+    static final double STEPS = 19.894;                            // steps per mm of the goBILDA 4-bar pod (its driver)
+    public static void odoRead() { sdkPads(); if (freezeAt < 0 && sim3d.P.ODO_FREEZE_MIN > 0 && soon(t - tOdo, sim3d.P.ODO_FREEZE_MIN * 60)) freezeAt = t; if (freezeAt > 0 && freezeKind < 0) freezeKind = new int[]{3, 3, 3, 4, 4, 0, 1, 2}[trouble.nextInt(8)];     // 29 Dec: mostly the heading was dead, or no data at all
         if (frozen() && freezeKind == 4) { rx = -68345; ry = 60697; rh = 0.05; tOdo = t; ODO_BAD_READ = true; return; }     // 29 Dec: the same garbage + FAULT in every read
         if (frozen() && freezeKind == 3) {      // 29 Dec: the heading stays where it was, X and Y are counted along it. READY
             if (Double.isNaN(dh0)) { dh0 = h; dx0 = px0 = x; dy0 = py0 = y; }
             double ax = x - px0, ay = y - py0, c0 = Math.cos(dh0 - h), s0 = Math.sin(dh0 - h); dx0 += ax * c0 - ay * s0; dy0 += ax * s0 + ay * c0; px0 = x; py0 = y;
-            rx = Math.round(dx0 * 13.26) / 13.26; ry = Math.round(dy0 * 13.26) / 13.26; rh = dh0 + rnd.nextGaussian() * 0.0003; tOdo = t; ODO_BAD_READ = false; return; }
+            rx = Math.round(dx0 * STEPS) / STEPS; ry = Math.round(dy0 * STEPS) / STEPS; rh = dh0 + rnd.nextGaussian() * 0.0003; tOdo = t; ODO_BAD_READ = false; return; }
         if (!frozen()) dh0 = Double.NaN;
         if (frozen() && freezeKind == 0) { tOdo = t; ODO_BAD_READ = false; return; }      // nothing changes any more
-        if (!frozen() || freezeKind > 1 && rx != -8743) rx = Math.round(x * 13.26) / 13.26;     // the pods count steps: no noise while the robot stands
-        if (!frozen()) ry = Math.round(y * 13.26) / 13.26; else if (freezeKind > 1) ry = -8743;       // 21 Dec: Y stuck at -8743 mm for 20 minutes, later X too. The heading still worked
+        if (!frozen() || freezeKind > 1 && rx != -8743) rx = Math.round(x * STEPS) / STEPS;     // the pods count steps: no noise while the robot stands
+        if (!frozen()) ry = Math.round(y * STEPS) / STEPS; else if (freezeKind > 1) ry = -8743;       // 21 Dec: Y stuck at -8743 mm for 20 minutes, later X too. The heading still worked
         rh = h + rnd.nextGaussian() * sim3d.P.HEAD_NOISE;
         double dt = t - tOdo; tOdo = t; ODO_BAD_READ = false;      // a bad read: X, Y or the heading is 0 or garbage for one loop. The driver flags about half of them
         if (soon(dt, sim3d.P.ODO_BAD_S)) { badPoses++; ODO_BAD_READ = trouble.nextBoolean(); int k = trouble.nextInt(3); double g = trouble.nextBoolean() ? 0 : trouble.nextGaussian(); if (k == 0) rx = g * 4000; else if (k == 1) ry = g * 4000; else rh = g * 2; } }
@@ -103,7 +104,7 @@ public class World {
 
     /** All motors off, like the hub does when an OpMode ends. */
     public static void motorsOff() { for (Object o : dev.values()) if (o instanceof Motor) { Motor m = (Motor) o; m.power = 0; } }
-    public static int freezeKind = -1;                             // 0 = all, 1 = X and Y, 2 = Y at -8743
+    public static int freezeKind = -1;                             // 0 = all, 1 = X and Y, 2 = Y at -8743, 3 = unplugged (rare)
     public static void newOpMode() { freezeAt = -1; freezeKind = -1; for (Object o : dev.values()) if (o instanceof Motor) { Motor m = (Motor) o; m.power = 0; m.dir = DcMotorSimple.Direction.FORWARD; m.zpb = DcMotor.ZeroPowerBehavior.BRAKE; } missing.clear(); tele = new Tele(); }
 
     public static class Tele implements Telemetry {

@@ -22,11 +22,16 @@ public class TurretFit {
         for (String s : Files.readAllLines(f.toPath(), StandardCharsets.UTF_8)) {
             if (s.startsWith("#")) continue; String[] q = s.split(",");
             if (c == null) { List<String> h = Arrays.asList(q); c = new int[WANT.length]; for (int i = 0; i < c.length; i++) if ((c[i] = h.indexOf(WANT[i])) < 0 && i < 9) throw new IOException("no column " + WANT[i]); continue; }
-            try { double[] d = new double[c.length]; for (int i = 0; i < c.length; i++) d[i] = c[i] < 0 ? Double.NaN : Double.parseDouble(q[c[i]]); if (o.isEmpty() || d[0] > o.get(o.size() - 1)[0]) o.add(d); } catch (RuntimeException ignored) { }
+            try { double[] d = new double[c.length]; for (int i = 0; i < c.length; i++) { d[i] = c[i] < 0 ? Double.NaN : Double.parseDouble(q[c[i]]); if (i < 9 && (Double.isNaN(d[i]) || Double.isInfinite(d[i]))) throw new NumberFormatException(); } if (o.isEmpty() || d[0] > o.get(o.size() - 1)[0]) o.add(d); } catch (RuntimeException ignored) { }
         }
         Log g = new Log(); int n = g.n = o.size(); double[][] a = new double[c == null ? 10 : c.length][n]; for (int i = 0; i < n; i++) for (int k = 0; k < a.length; k++) a[k][i] = o.get(i)[k]; for (int i = 0; i < n; i++) a[0][i] /= 1000;
-        g.t = a[0]; g.pot = a[1]; g.p = a[2]; g.v = a[3]; g.x = a[4]; g.y = a[5]; g.h = a[6]; g.dl = a[7]; g.dr = a[8]; g.trim = a[9]; return g;
+        g.t = a[0]; g.pot = a[1]; g.p = a[2]; g.v = a[3]; g.x = a[4]; g.y = a[5]; g.h = a[6]; g.dl = a[7]; g.dr = a[8]; g.trim = a[9];
+        double k = 0; for (int i = 6; i < n - 3; i++) if (Math.abs(g.pot[i + 3] - g.pot[i - 1]) < 0.3) k += g.p[i - 3] * (g.pot[i + 3] - g.pot[i - 1]);
+        if (k < 0) for (int i = 0; i < n; i++) g.p[i] = -g.p[i];      // builds 22 and newer log + = left, the pot goes up to the right
+        return g;
     }
+
+    private static boolean same(double[] a) { for (double x : a) if (x != a[0]) return false; return true; }
 
     // ---- the troubles ----
     static String build(File f) { try (BufferedReader r = new BufferedReader(new FileReader(f))) { java.util.regex.Matcher m = java.util.regex.Pattern.compile("build (\\d+)").matcher(String.valueOf(r.readLine())); return m.find() ? m.group(1) : ""; } catch (IOException e) { return ""; } }
@@ -72,17 +77,18 @@ public class TurretFit {
 
     /** Changes P, returns a line for the screen. */
     static String fit(List<File> logs) {
-        List<Piece> all = new ArrayList<>(); Count c = new Count(); Set<String> made = new TreeSet<>(); for (File f : logs) try { made.add(build(f)); Log g = read(f); if (g.n < 50) continue; count(g, c); all.addAll(cut(g)); } catch (IOException ignored) { }
-        if (c.sec < 20) return "";
+        List<Piece> all = new ArrayList<>(); Count c = new Count(); Set<String> made = new TreeSet<>(); for (File f : logs) try { made.add(build(f)); Log g = read(f); if (g.n < 50 || same(g.pot) && same(g.h)) continue; count(g, c); all.addAll(cut(g)); } catch (IOException ignored) { }
+        if (c.sec < 20) return String.format(Locale.US, "TURRET: only %.0f s of usable log, it needs 20. Nothing changed.", c.sec);
+        double[] was = {P.TURRET_GAIN * 0.8 * 253, 1000 * (P.TURRET_DELAY + P.TURRET_TAU), P.TURRET_FRIC};
         StringBuilder s = new StringBuilder();
         if (all.size() >= 40) {
             List<Piece> ps = DriveFit.some(all, 250); cap = 0.06; double[] q0 = now(), best = null; double fb = 9; double b0 = DriveFit.median(misses(ps, q0));
             for (double[] st : new double[][]{q0, {2, 3, 5, 1.5}, {3, 1.5, 2.5, 0.8}}) { double[] q = DriveFit.search(z -> cost(ps, z), st, STEP, HI, 110); double e = cost(ps, q); if (e < fb) { fb = e; best = q; } }
             cap = Math.max(0.006, 1.5 * DriveFit.median(misses(ps, best))); best = DriveFit.search(z -> cost(ps, z), best, STEP, HI, 110); for (int i = 0; i < 4; i++) best[i] = Math.max(LO[i], Math.min(HI[i], best[i]));
-            double b1 = DriveFit.median(misses(ps, best));
+            double b1 = DriveFit.median(misses(ps, best)); boolean better = b1 < b0;
             if (b1 < b0) { P.TURRET_GAIN = r(best[0], 100); P.TURRET_TAU = r(best[1] / 100, 10000); P.TURRET_DELAY = r(best[2] / 100, 10000); P.TURRET_FRIC = r(best[3] / 10, 1000); P.TURRET_STATIC = r(P.TURRET_FRIC + 0.08, 1000); }
-            s.append(String.format(Locale.US, "TURRET: full speed %.0f deg/s, starts %.0f ms late, friction %.2f. ", P.TURRET_GAIN * 0.8 * 253, 1000 * (P.TURRET_DELAY + P.TURRET_TAU), P.TURRET_FRIC));
-        } else s.append("TURRET: too little motion in the log. ");
+            s.append(String.format(Locale.US, "TURRET: full speed %.0f -> %.0f deg/s, late %.0f -> %.0f ms, friction %.2f -> %.2f (%s: miss after 0.5 s %.1f -> %.1f deg, %d pieces).\n", was[0], P.TURRET_GAIN * 0.8 * 253, was[1], 1000 * (P.TURRET_DELAY + P.TURRET_TAU), was[2], P.TURRET_FRIC, !better ? "the old numbers fit already" : b1 < 0.01 && all.size() > 100 ? "sure" : b1 < 0.03 ? "quite sure" : "rough", b0 * 200, Math.min(b0, b1) * 200, all.size()));
+        } else s.append("TURRET: too little motion in the log. Nothing changed.\n");
         P.LOOP_MS = r(1000 * c.sec / Math.max(1, c.loop), 10); P.POT_SPIKE_S = c.spikes == 0 ? 0 : r(c.sec / c.spikes, 10); P.ODO_BAD_S = c.bad == 0 ? 0 : r(c.sec / c.bad, 10); P.ODO_FREEZE_MIN = c.frozen == 0 ? 0 : Math.max(0.5, r(c.sec / 60 / c.frozen, 10)); if (!Double.isNaN(c.trim)) P.TURRET_SLIP = r(c.trim, 10);
         s.append(String.format(Locale.US, "YOUR ROBOT%s in %.0f s of log: %d pot spikes, %d bad Pinpoint poses, loop %.0f ms%s%s.", made.contains("") ? "" : " (TeleopLite build " + String.join(", ", made) + ")", c.sec, c.spikes, c.bad, P.LOOP_MS, Double.isNaN(c.trim) ? "" : String.format(Locale.US, ", pot gear %.0f deg off", c.trim),
                 c.frozen > 0 ? String.format(Locale.US, ", THE PINPOINT FROZE %d times (%.0f s): then the turret can not aim while driving. Check its cable", c.frozen, c.frozenSec) : ", the Pinpoint never froze"));

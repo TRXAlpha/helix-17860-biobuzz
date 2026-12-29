@@ -18,6 +18,23 @@ Changed the code? Press **Reload my code** (about 3 s). Hold OPTIONS on the cont
 
 `V` changes the camera. **Driver** is the view from the ALLIANCE AREA: practice with this one. All keys: Menu -> Keys and controller.
 
+## How close is it to the real robot? (29 Dec, 47 minutes of real logs)
+The logs with their motor powers and volts drive the sim robot blind. Part of the logs was kept back for the test.
+
+| | Real robot | Sim before | Sim now |
+|---|---|---|---|
+| Full stick, m/s after 0.3 / 0.6 / 0.9 / 1.2 s | 0.62 / 1.01 / 1.22 / 1.33 | about right, a bit fast | 0.62 / 1.00 / 1.22 / 1.34 |
+| Turn on the spot at full stick | 110-140 deg/s, it varies a lot | 165 | 140 |
+| Turns around a point ... ahead of the drive wheels | about 85 mm | 0 | 50-75 mm |
+| Flywheel speed, typical miss | | 61 ticks/s | 9 ticks/s |
+| Turret after 0.5 s blind, typical miss | | 2.5 deg | 2.2 deg |
+| Camera sees the tags at 1.7 / 1.9 / 2.3 m | 69 / 41 / 1 % | 100 % up to 3.5 m | about 89 / 52 / 0 % |
+| AUTO RED AUDIENCE: balls from the GARDEN, time left | all 4, 6 s | 1-2, 6 s | 4, 6 s |
+
+Drive, blind: 3.6 cm off after 0.6 s, 17 cm after 2 s (real robots also hit walls, balls and people: a simple formula is not better).
+Test it yourself: `./check.sh real - FOLDER_WITH_LOGS`. Learn: `./check.sh real TRAIN_FOLDER TEST_FOLDER`.
+Still a guess: shot angle and scatter, how balls bounce, how often a shot misses. No log shows where a ball lands: film 20 shots.
+
 ## Make it match the real robot
 A wrong number here teaches the driver a wrong habit. So measure, in this order:
 
@@ -46,7 +63,7 @@ The Menu shows which TeleopLite build drives. To compare with an older build: `s
 ## What is simulated
 - Balls: weight, bounce, spin, sliding, rolling, air drag, ball on ball, ball on robot, balls that go into the CELL and bounce out.
 - HIVES: a real seesaw. Nobody counts balls. It tips when they weigh enough: 8 POLLEN, or 3 NECTAR + 3 POLLEN, as on the field.
-- Robot: motor curves, friction and drag of the gears (under about 0.2 stick it does not move), wheel grip and slip, weight shift, walls, the leaning frame legs, a ball that jams the robot.
+- Robot: motor curves, friction and drag of the gears (under about 0.15 power it does not move), wheel grip and slip, weight shift, walls, the leaning frame legs, a ball that jams the robot.
 - Turret (stiction, dead time, hard stops), flywheel dip per ball, battery sag, the REV pot curve, Pinpoint, Limelight (range, angle, blur, delay, tags hidden behind the frame), hub loop time, controller delay.
 - Match clock, score, PARK. The Helix robot cannot take NECTAR, so the human player adds one only when you press `N`.
 - A NECTAR does not fit under the roller. It can block the mouth. Press Circle and drive back.
@@ -59,6 +76,6 @@ The Menu shows which TeleopLite build drives. To compare with an older build: `s
 
 ## Files
 `src/sim3d/Phys.java` physics, `Sim.java` robot + match, `Main.java` + `Web.java` page and clock, `web/` picture. `src/sim`, `src/com`, `src/org` replace some FTC stand-ins of `../sim/src`.
-Tests: `./check.sh` (physics), `./check.sh shots` (hits by distance), `./check.sh drive 8` (TeleopLite plays matches).
+Tests: `./check.sh` (physics), `./check.sh auto 20` (the autos), `./check.sh real` (against real logs), `./check.sh fit` (the log learner), `./check.sh shots` (hits by distance), `./check.sh drive 8` (TeleopLite plays matches).
 
 Sources: Competition Manual sections 9 and 10, AndyMark ball weights, field numbers from [leelening/ftc-sim](https://github.com/leelening/ftc-sim) (MIT), AprilTag patterns (BSD-2-Clause, University of Michigan), [three.js](https://threejs.org) (MIT, `web/THREE-LICENSE`).

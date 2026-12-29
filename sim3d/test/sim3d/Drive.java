@@ -27,7 +27,7 @@ public class Drive {
     static void wall(Phys.Ball b) {
         boolean xw = Math.abs(b.x) > Math.abs(b.y); double lim = Phys.HALF - 0.235, k = Math.signum(xw ? b.x : b.y), h = xw ? (k > 0 ? 0 : Math.PI) : k * Math.PI / 2, side = Math.max(-lim, Math.min(lim, xw ? b.y : b.x)), out = k * 1.05;
         double off = (xw ? Sim.ph.ry : Sim.ph.rx) - side, e = World.wrap(h - Sim.ph.rh), deep = k * (xw ? Sim.ph.rx : Sim.ph.ry);
-        if (Math.abs(off) < 0.09 && deep > 0.75) { if (Math.abs(e) > 0.2) stick[2] = -Math.copySign(0.4, e); else { stick[1] = -0.55; stick[2] = -1.5 * e; } }
+        if (Math.abs(off) < 0.19 && deep > 0.75) { if (Math.abs(e) > 0.2) stick[2] = -Math.copySign(0.4, e); else { stick[1] = -0.55; stick[2] = -1.5 * e; } }
         else go(xw ? out : side, xw ? side : out, 0.7, false);
     }
     static void go(double x, double y, double max, boolean front) { double[] w = way(Sim.ph.rx, Sim.ph.ry, x, y); boolean last = w[0] == x && w[1] == y; toward(w[0], w[1], last ? max : 0.9, front && last); }
