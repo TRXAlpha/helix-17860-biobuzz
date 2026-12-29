@@ -16,7 +16,9 @@ class Pose {
     private final double[] same = new double[3];     // how far the robot must have moved while this number stayed the same
     private final GoBildaPinpointDriver odo;
     private double x0, y0, head0, keepX, keepY, span, modelV, modelTurn, goalV, goalTurn;        // x0, y0, head0: at the last good read
+    private double gripV = 1, gripTurn = 1;          // 1 = the robot goes as the motors want, 0 = it is stopped by a wall
     private int bad;
+    int gone;                                        // loops in a row without an answer from the Pinpoint
     private static double fast = 1, spin = 1;        // learned: speed of this robot / DRIVE_MM_S, DRIVE_DEG_S
 
     // The Control Hub's own gyro. 29 Dec: the Pinpoint's heading stayed at 0 for whole runs and it still said READY
@@ -89,9 +91,11 @@ class Pose {
     /** Every loop. forward, left = the drive powers, as a part of 12 V. */
     void read(double dt, double forward, double left) {
         double[] now = pinpoint(), move = new double[3];
+        fault = odo.getDeviceStatus().name().startsWith("FAULT") || Double.isNaN(now[0] + now[1] + now[2]);
+        gone = fault ? gone + 1 : 0;
+        if (gone > 3) now = raw.clone();                                     // the Pinpoint does not answer: its numbers are garbage (29 Dec)
         compareGyros(now[2], left, dt);
         double pinMid = raw[2] + AngleUnit.normalizeRadians(now[2] - raw[2]) / 2;            // X and Y are counted along this heading
-        fault = odo.getDeviceStatus().name().startsWith("FAULT");
         goalV = TeleopLite.dry(forward, 0.15) * TeleopLite.DRIVE_MM_S * fast;
         goalTurn = TeleopLite.dry(left, 0.20) * Math.toRadians(TeleopLite.DRIVE_DEG_S) * spin;
         modelV = soon(modelV, goalV, dt);
@@ -106,10 +110,10 @@ class Pose {
             boolean weak = i == 2 && Math.abs(left) < 0.4;                     // too weak to be sure that it turns
             same[i] = move[i] != 0 ? 0 : weak ? same[i] : same[i] + Math.abs(model[i]) * dt;
             if (i == 2 && onHub) move[i] = AngleUnit.normalizeRadians(hubHead - hubAt);
-            else if (same[i] > (i < 2 ? 120 : 0.1) || i == 2 && dead) { move[i] = model[i] * span; frozen = true; }
+            else if (same[i] > (i < 2 ? 120 : 0.1) || i == 2 && dead || gone > 3) { move[i] = model[i] * span; frozen = true; }
         }
-        lost = (same[2] > 0.1 || dead) && !onHub;
-        blind = same[0] > 120 || same[1] > 120;
+        lost = (same[2] > 0.1 || dead || gone > 3) && !onHub;
+        blind = same[0] > 120 || same[1] > 120 || gone > 3;
         if (frozen && !was) { keepX = x0; keepY = y0; }
         if (was && !frozen && Math.hypot(move[0], move[1]) < 30) { x0 = keepX; y0 = keepY; }     // it was a wall: we stood still
         // 2. ONE RULE: faster than the robot can go = a bad read. Go on with the last speeds. 3 in a row = the Pinpoint started again.
@@ -121,6 +125,8 @@ class Pose {
             turn = move[2] / span;
             if (!frozen) { fast = learn(fast, v, modelV, goalV); spin = learn(spin, turn, modelTurn, goalTurn); }
         }
+        gripV += (grip(v, modelV, 200) - gripV) * Math.min(1, dt / 0.15);       // slowly: one bad read must not change it
+        gripTurn += (grip(turn, modelTurn, 0.5) - gripTurn) * Math.min(1, dt / 0.15);
         double mid = head0 + turn * span / 2;
         x = x0 + (v * Math.cos(mid) - side * Math.sin(mid)) * span;
         y = y0 + (v * Math.sin(mid) + side * Math.cos(mid)) * span;
@@ -138,12 +144,16 @@ class Pose {
 
     /** The turret pivot t seconds from now, if the sticks stay: {x, y, heading, speed x, speed y}. */
     double[] ahead(double t) {
-        double v1 = soon(v, goalV, t), turn1 = soon(turn, goalTurn, t), h = head + (turn + turn1) / 2 * t, mid = (head + h) / 2;
+        // Pushing against a wall: the motors want to go but the robot does not. Then the goal does not count
+        double v1 = soon(v, gripV * goalV + (1 - gripV) * v, t), turn1 = soon(turn, gripTurn * goalTurn + (1 - gripTurn) * turn, t);
+        double h = head + (turn + turn1) / 2 * t, mid = (head + h) / 2;
         double way = (v + v1) / 2 * t, pivot = TeleopLite.PIVOT_FWD_MM, left = side + turn1 * pivot;
         return new double[]{x + way * Math.cos(mid) - side * t * Math.sin(mid) + pivot * Math.cos(h),
                 y + way * Math.sin(mid) + side * t * Math.cos(mid) + pivot * Math.sin(h), h,
                 v1 * Math.cos(h) - left * Math.sin(h), v1 * Math.sin(h) + left * Math.cos(h)};
     }
+
+    private static double grip(double real, double model, double min) { return Math.abs(model) < min ? 1 : Turret.clamp(1.5 * real / model, 0, 1); }
 
     /** The robot is heavy: t seconds later the speed is on its way from now to goal. */
     private static double soon(double now, double goal, double t) { return goal + (now - goal) * Math.exp(-t / 0.2); }

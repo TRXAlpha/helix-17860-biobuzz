@@ -393,6 +393,31 @@ public class LiteTest {
             check(dead[k] + (k == 0 ? ": still shoots" : ": no shots"), k == 0 ? blind > 0 : blind == 0);
         }
 
+        System.out.println("\n=== 18b. FIXED SPOT = TOGGLE: right, right again = AIM; right, left = LEFT; touchpad = AIM ===");
+        place(0, -150, 90 + 20, 0.750);
+        final String[] at = new String[6];
+        run(TeleopLiteBlue::new, 7, 99, t -> {
+            World.pad.dpad_right = t > 1 && t < 1.2 || t > 2 && t < 2.2 || t > 3 && t < 3.2;
+            World.pad.dpad_left = t > 4 && t < 4.2;
+            World.pad.touchpad = t > 5 && t < 5.2;
+            for (int i = 0; i < 6; i++) if (Math.abs(t - i - 0.9) < 0.011) at[i] = tl("TURRET");
+        });
+        System.out.println("   " + String.join(" | ", at));
+        check("toggle", at[0].startsWith("AIM") && at[1].contains("RIGHT") && at[2].startsWith("AIM") && at[3].contains("RIGHT") && at[4].contains("LEFT") && at[5].startsWith("AIM"));
+
+        System.out.println("\n=== 18c. STICKY TURRET (29 Dec: it stood 3-10 deg off and did not push). Standing robot, target jumps ===");
+        for (double fr : new double[]{0.30, 0.45, 0.55}) {
+            double off = 0, m = 0; boolean rest = false;
+            for (int k = 0; k < 6; k++) {
+                place(0, -150, 90 + 15 * (k - 2.5), 1.1); World.TURRET_FRIC = 0.12; World.TURRET_STATIC = fr;
+                final double[] o = {0, 0}; final boolean[] re = {false};
+                run(TeleopLiteBlue::new, 5, 99, t -> { if (t > 1.5) { o[1]++; if (Math.abs(World.aimErr()) > 2.5) o[0]++; if (tl("TURRET").startsWith("OFF")) re[0] = true; } });
+                off += o[0]; m += o[1]; rest |= re[0];
+            }
+            System.out.printf("   breaks loose at %.2f: more than 2.5 deg off %.0f %% of the time, OFF shown: %s%n", fr, 100 * off / m, rest);
+            check("sticky turret " + fr + ": gets there, no false OFF", off < 0.1 * m && !rest);
+        }
+
         System.out.println("\n=== 19. PINPOINT BAD READS (logs: X, Y or heading garbage for one loop; here 3 % of loops) ===");
         final double[] clean19 = {0};
         for (int k = 0; k < 2; k++) {

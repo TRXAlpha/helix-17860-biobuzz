@@ -14,7 +14,7 @@ import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.*;
 
 /*
- * TELEOP LITE, build 26. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
+ * TELEOP LITE, build 27. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
  *
  * HOW IT AIMS, every loop:
  *   1. Camera picture -> center of the RAISED CELL as a point on the field (with the pose from when the picture was taken).
@@ -24,7 +24,7 @@ import org.firstinspires.ftc.teamcode.*;
  * DRIVER (PS5):
  *   Left stick Y + right stick X  drive        L1 hold   intake         Circle hold  unjam
  *   R2 hold       shoot when ready (*)         Triangle  auto-fire      Square       flywheel on/off
- *   Touchpad      AIM <-> FIXED                D-pad     fixed spot     Share        forget the CELL, turret on again
+ *   Touchpad      AIM <-> FIXED                D-pad     spot / AIM     Share        forget the CELL, turret on again
  *   L2 hold       dead man: stagiu forward     R1        freeze turret
  *   (*) R2 waits until the turret is on a CELL that the camera really saw. L2 + L1 shoots anyway.
  */
@@ -45,7 +45,7 @@ public abstract class TeleopLite extends OpMode {
     public static boolean SWAP_INTAKE_STAGIU = false; // true = the robot configuration has these two names on each other's motor
     public static int PIPELINE = 2;                  // Limelight pipeline with the AprilTags
 
-    private static final String TRIM_FILE = "turret_trim24.txt", LOG_COLUMNS = "t,dt,volts,lsy,rsx,lt,rt,btn,x,y,head,potRaw,deg,target,rate,err,"
+    private static final String TRIM_FILE = "turret_trim27.txt", LOG_COLUMNS = "t,dt,volts,lsy,rsx,lt,rt,btn,x,y,head,potRaw,deg,target,rate,err,"
             + "turretP,driveL,driveR,flyVelD,flyVelS,flyTarget,flyP,intakeP,stagiuP,frame,camStale,tags,camF,camL,fx,fy,vx,vy,flags,cell,trim,"
             + "head2,hubHead,onHub";
 
@@ -137,7 +137,7 @@ public abstract class TeleopLite extends OpMode {
         fw.setOn(true);
         presses();                                   // buttons held from INIT do not count
         clock.reset();
-        MatchLog.NOTE = "build 26 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM + " HUB_GYRO=" + pose.hubNote().split(":")[0].replace(' ', '_')
+        MatchLog.NOTE = "build 27 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM + " HUB_GYRO=" + pose.hubNote().split(":")[0].replace(' ', '_')
                 + " FRONT=" + Calib.V_FRONT + " RIGHT=" + Calib.V_RIGHT + " BACK=" + Calib.V_BACK;
         log = new MatchLog(red() ? "lite_red" : "lite_blue", LOG_COLUMNS);
     }
@@ -159,8 +159,8 @@ public abstract class TeleopLite extends OpMode {
         // ---------- buttons ----------
         boolean[] press = presses();
         boolean r2 = gamepad1.right_trigger > 0.5, l2 = gamepad1.left_trigger > 0.5, l1 = gamepad1.left_bumper;
-        if (press[0] && fixed) fixed = false;
-        else if (press[0] || press[1]) setFixed("FRONT", Calib.V_FRONT);
+        if (press[0] && fixed) fixed = false;                                // Touchpad: back to AIM from every spot
+        else if (press[0] || press[1]) setFixed("FRONT", Calib.V_FRONT);     // the same D-pad button again: back to AIM too
         if (press[2]) setFixed("BACK", Calib.V_BACK);
         if (press[3]) setFixed("LEFT", Calib.V_LEFT);
         if (press[4]) setFixed("RIGHT", Calib.V_RIGHT);
@@ -237,7 +237,8 @@ public abstract class TeleopLite extends OpMode {
         telemetry.addData("Turret", "%.1f -> %.1f deg  err %.1f  pot %.3f V  %s%s", turret.deg, target, err, turret.volts, potNote(),
                 resting ? "  STUCK" : "");
         telemetry.addData("Robot", "%.0f mm/s  %.0f deg/s  %s", Math.hypot(me[3], me[4]), w,
-                pose.frozen && !pose.dead ? "ODOMETRY FROZEN: aims with drive motors + camera. Check the Pinpoint wire"
+                pose.gone > 3 ? "PINPOINT GIVES NO DATA: " + (pose.onHub ? "Control Hub gyro" : "camera") + " + drive motors. Check its cable"
+                : pose.frozen && !pose.dead ? "ODOMETRY FROZEN: aims with drive motors + camera. Check the Pinpoint wire"
                 : pose.onHub ? "PINPOINT HEADING DEAD: uses the Control Hub gyro. Robot power OFF and ON"
                 : pose.lost ? "PINPOINT HEADING DEAD: camera + drive motors. Shoot standing still. Robot power OFF and ON"
                 : pose.fault ? "ODOMETRY FAULT" : "");
@@ -409,7 +410,12 @@ public abstract class TeleopLite extends OpMode {
     static double dry(double u, double friction) { return Math.abs(u) <= friction ? 0 : u - Math.copySign(friction, u); }
 
     private double clampDeg(double a) { return Math.max(turret.min, Math.min(turret.max, a)); }
-    private void setFixed(String name, double volts) { fixed = true; fixedName = name; fixedV = volts; }
+    /** Go to a fixed spot. Already there: back to AIM. */
+    private void setFixed(String name, double volts) {
+        fixed = !(fixed && fixedName.equals(name));
+        fixedName = name;
+        fixedV = volts;
+    }
     private static int bits(boolean[] b) { int v = 0; for (int i = 0; i < b.length; i++) if (b[i]) v |= 1 << i; return v; }
 
     /** Pressed this loop: touchpad, up, down, left, right, square, triangle, R1. */

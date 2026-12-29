@@ -22,7 +22,7 @@ import java.util.Properties;
 public class Calib {
     // ---- flywheel: power = (KS + KV * speed) * 12 / volts + KP * error ----
     public static double KS = 0.05, KV = 0.00043, KP = 0.003;
-    public static double SHOT_SPEED = 1120;             // ticks/s, one fixed speed for every shot
+    public static double SHOT_SPEED = 985;              // ticks/s, one fixed speed for every shot
 
     // ---- turret pot volts (README). FRONT, RIGHT, BACK also set the volts -> angle math ----
     // Measured by the team on 29 Dec 2026. New values by hand: change them here AND make POT_SET bigger.
