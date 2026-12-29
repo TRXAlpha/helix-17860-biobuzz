@@ -30,6 +30,8 @@ The logs with their motor powers and volts drive the sim robot blind. Part of th
 | Turret after 0.5 s blind, typical miss | | 2.5 deg | 2.2 deg |
 | Camera sees the tags at 1.7 / 1.9 / 2.1 m | 69 / 41 / 15 % | 100 % up to 3.5 m | 89 / 52 / 35 % (still a bit too good) |
 | Balls that bounce out of the CELL again | 0 (team) | 10 % | 0 of 1600 |
+| The HIVE tips at (4 fast + 4 fast) | about 7, sometimes 6 (team) | 8 | 7 in 63 %, 8 in 38 % |
+| ... balls one by one / hard shots | | 8 / 8 | 7 (6 in 18 %) / 6 (7 in 39 %) |
 | AUTO RED AUDIENCE: balls from the GARDEN, time left | all 4, 6 s | 1-2, 6 s | 4, 6 s |
 
 Drive, blind: 3.6 cm off after 0.6 s, 17 cm after 2 s (real robots also hit walls, balls and people: a simple formula is not better).
@@ -64,7 +66,7 @@ The Menu shows which TeleopLite build drives. To compare with an older build: `s
 
 ## What is simulated
 - Balls: weight, bounce, spin, sliding, rolling, air drag, ball on ball, ball on robot, balls that go into the CELL and bounce out.
-- HIVES: a real seesaw. Nobody counts balls. It tips when they weigh enough: 8 POLLEN, or 3 NECTAR + 3 POLLEN, as on the field.
+- HIVES: a real seesaw. Nobody counts balls. It tips when they weigh enough: mostly at 7 POLLEN, sometimes at 6 (more often with hard shots) or 8, as the team sees it. With the 3 NECTAR of the start: 2 to 4 POLLEN. `./check.sh tip` counts it, `TIP_POLLEN` changes it.
 - Robot: motor curves, friction and drag of the gears (under about 0.15 power it does not move), wheel grip and slip, weight shift, walls, the leaning frame legs, a ball that jams the robot.
 - Turret (stiction, dead time, hard stops), flywheel dip per ball, battery sag, the REV pot curve, Pinpoint, Limelight (range, angle, blur, delay, tags hidden behind the frame), hub loop time, controller delay.
 - Match clock, score, PARK. The Helix robot cannot take NECTAR, so the human player adds one only when you press `N`.

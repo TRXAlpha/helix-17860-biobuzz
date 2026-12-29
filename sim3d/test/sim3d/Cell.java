@@ -9,7 +9,7 @@ public class Cell {
     
     /** Balls that lie in the raised red CELL, at rest. */
     static Phys filled(int n, Random q) {
-        Phys p = Check.fresh(); int up = p.up[0]; double[] m = Phys.mouth(up);
+        Phys p = Check.fresh(); p.hold[0] = 1.5; int up = p.up[0]; double[] m = Phys.mouth(up);      // hold 1.5: this test is about bouncing, the HIVE must not tip
         for (int i = 0; i < n; i++) { Check.lone(p, false).at(-Phys.HIVE_X + (q.nextDouble() - 0.5) * 0.36, m[0] - up * 0.07, m[1] - 0.04); Check.run(p, 0.8); }
         Check.run(p, 1.5); return p; }
     static Phys.Ball shoot(Phys p, double cm, double angle, Random q) {

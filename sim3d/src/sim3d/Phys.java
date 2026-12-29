@@ -134,7 +134,7 @@ public class Phys {
     public final double[] phi = new double[2], phiV = new double[2];       // 0 = red, 1 = blue. < 0: audience CELL up, > 0: far CELL up
     public final int[] up = new int[2], tips = new int[2];
     /** Mass, how far its middle is above the pivot (sets the balls needed to tip, see Check), damper, inertia. */
-    static final double H_M = 2.5, H_DAMP = 0.35, H_I = 2.5 * 0.40 * 0.40;
+    static final double H_M = 2.5; static double H_DAMP = 0.35, H_I = 0.4;
     public static double H_COM = 0.0372;
 
     // ======================= robot body =======================
@@ -151,6 +151,7 @@ public class Phys {
     boolean noWalls; public double topSpeed, topTurn; public String driveNote = "", driveBad = "";
 
     public void setup() {
+        H_I = P.HIVE_I; H_DAMP = P.HIVE_DAMP;
         eTile = P.bounce(P.BOUNCE_TILE_CM); eHard = P.bounce(P.BOUNCE_HARD_CM); eCell = P.bounce(P.BOUNCE_CELL_CM); eRib = eCell; eBall = P.bounce(P.BOUNCE_BALL_CM);
         cRoll = 1.0 / (2 * G * Math.max(0.1, P.ROLL_M));           // v^2 = 2 c g s with v = 1
         motor(P.DRIVE_EFF); gearFr = P.DRIVE_FRIC; stick = P.DRIVE_STICK; side = P.MU_OMNI_SIDE; grip = P.MU_GRIP; creep = P.SLIP_SIDE; pull = P.DRIVE_PULL; solveDrive();
@@ -316,8 +317,13 @@ public class Phys {
     }
 
     // ---- hives ----
+    /** How strongly the HIVE holds its side, 1 = as heavy as in the Field Setup Guide (8 POLLEN). New after every TIP: friction and the way it lands are never the same. */
+    public final double[] hold = {1, 1};
+    /** Balls that hit it hard shake it: for a moment it holds less (TIP_KICK, part of the hold per N s). 0.4 s later it is quiet again. */
+    final double[] shake = new double[2];
+    private void newHold(int h) { hold[h] = P.TIP_POLLEN / 8 * (1 + P.TIP_SPREAD * Math.max(-2, Math.min(2, rnd.nextGaussian()))); }
     private void hiveForces() {
-        for (int h = 0; h < 2; h++) phiV[h] = (phiV[h] + DT * H_M * G * H_COM * Math.sin(phi[h]) / H_I) / (1 + DT * H_DAMP / H_I);
+        for (int h = 0; h < 2; h++) { shake[h] *= 1 - DT / 0.4; phiV[h] = (phiV[h] + DT * H_M * G * H_COM * hold[h] * (1 - Math.min(0.25, shake[h])) * Math.sin(phi[h]) / H_I) / (1 + DT * H_DAMP / H_I); }
     }
 
     // ---- balls ----
@@ -475,7 +481,7 @@ public class Phys {
                 double vn = (a.vx - pv[0]) * x + (a.vy - pv[1]) * y + (a.vz - pv[2]) * z; if (vn >= -SLOW) continue; any = true;
                 double ax = -x * a.r, ay = -y * a.r, az = -z * a.r, j = -(1 + en[i] * (1 - SLOW * SLOW / (vn * vn))) * vn * mn[i];
                 double tx = a.vx + a.wy * az - a.wz * ay - pv[0] - vn * x, ty = a.vy + a.wz * ax - a.wx * az - pv[1] - vn * y, tz = a.vz + a.wx * ay - a.wy * ax - pv[2] - vn * z, l = Math.sqrt(tx * tx + ty * ty + tz * tz), f = l < 1e-12 ? 0 : -Math.min(mt[i], mu[i] * j / l);
-                give(i, j * x + f * tx, j * y + f * ty, j * z + f * tz, ax, ay, az); }
+                if (cf[i] == 0 || cf[i] == 1) shake[cf[i]] += P.TIP_KICK * j; give(i, j * x + f * tx, j * y + f * ty, j * z + f * tz, ax, ay, az); }
             if (!any) return; }
     }
     private void give(int i, double px, double py, double pz, double ax, double ay, double az) {
@@ -535,8 +541,8 @@ public class Phys {
         }
         for (int h = 0; h < 2; h++) {
             phi[h] += phiV[h] * DT;
-            if (phi[h] > TILT) { phi[h] = TILT; phiV[h] = -0.1 * Math.max(0, phiV[h]); if (Math.abs(phiV[h]) < 0.02) phiV[h] = 0; if (up[h] < 0) { up[h] = 1; tips[h]++; } }
-            if (phi[h] < -TILT) { phi[h] = -TILT; phiV[h] = -0.1 * Math.min(0, phiV[h]); if (Math.abs(phiV[h]) < 0.02) phiV[h] = 0; if (up[h] > 0) { up[h] = -1; tips[h]++; } }
+            if (phi[h] > TILT) { phi[h] = TILT; phiV[h] = -0.1 * Math.max(0, phiV[h]); if (Math.abs(phiV[h]) < 0.02) phiV[h] = 0; if (up[h] < 0) { up[h] = 1; tips[h]++; newHold(h); } }
+            if (phi[h] < -TILT) { phi[h] = -TILT; phiV[h] = -0.1 * Math.min(0, phiV[h]); if (Math.abs(phiV[h]) < 0.02) phiV[h] = 0; if (up[h] > 0) { up[h] = -1; tips[h]++; newHold(h); } }
         }
     }
 
@@ -553,7 +559,7 @@ public class Phys {
     /** y of the middle of the raised CELL's tag row (what the code aims at). */
     public static double tagRowY() { return 0.3626 * Math.cos(TILT) + 0.056 * Math.sin(TILT); }
 
-    public void resetHives() { for (int h = 0; h < 2; h++) { up[h] = h == 0 ? -1 : 1; phi[h] = up[h] * TILT; phiV[h] = 0; tips[h] = 0; } }
+    public void resetHives() { for (int h = 0; h < 2; h++) { up[h] = h == 0 ? -1 : 1; phi[h] = up[h] * TILT; phiV[h] = 0; tips[h] = 0; newHold(h); } }
     public void placeRobot(double x, double y, double h) { rx = x; ry = y; rh = h; rvx = rvy = rw = wL = wR = accX = 0; extF[0] = extF[1] = extF[2] = 0; partsC = null; Arrays.fill(jl, 0); Arrays.fill(jt, 0); }
     /** Speed of the Pinpoint point. */
     public double vxAxle() { return rvx + rw * P.CG_X * Math.sin(rh); }
