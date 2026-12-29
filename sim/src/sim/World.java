@@ -103,7 +103,7 @@ public class World {
              dev.put("imu", new com.qualcomm.robotcore.hardware.IMU()); dev.put("pinpoint", new com.qualcomm.hardware.gobilda.GoBildaPinpointDriver()); }
     public static double hubYaw(){ return h; }
     public static Object device(String n){ Object o = dev.get(n); if (o == null) throw new RuntimeException("no device " + n); return o; }
-    static Motor m(String n){ return (Motor) dev.get(n); }
+    public static Motor m(String n){ return (Motor) dev.get(n); }
 
     public static int POT_MODE = 0;            // 0 good, 1 random spikes (bad contact), 2 dead (reads 0 V), 3 small 1-loop spikes
     public static double POT_SPIKES = 0.02;    // POT_MODE 3: part of the loops with a spike
