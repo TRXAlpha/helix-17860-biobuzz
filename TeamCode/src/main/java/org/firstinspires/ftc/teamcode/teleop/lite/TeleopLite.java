@@ -14,7 +14,7 @@ import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.*;
 
 /*
- * TELEOP LITE, build 22. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
+ * TELEOP LITE, build 23. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
  *
  * HOW IT AIMS, every loop:
  *   1. Camera picture -> center of the RAISED CELL as a point on the field (with the pose from when the picture was taken).
@@ -134,7 +134,7 @@ public abstract class TeleopLite extends OpMode {
         fw.setOn(true);
         presses();                                   // buttons held from INIT do not count
         clock.reset();
-        MatchLog.NOTE = "build 22 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM
+        MatchLog.NOTE = "build 23 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM
                 + " FRONT=" + Calib.V_FRONT + " RIGHT=" + Calib.V_RIGHT + " BACK=" + Calib.V_BACK;
         log = new MatchLog(red() ? "lite_red" : "lite_blue", LOG_COLUMNS);
     }
@@ -261,23 +261,17 @@ public abstract class TeleopLite extends OpMode {
         lastSeen = now;
         double[] then = poseAt(now - camAge);
         if (cell.base != cellBase || searching) nPts = 0;                    // a new CELL: start again
-        else if (then[4] > 90) return true;                                  // the camera swings: tags count, the point stays
+        else if (then[4] > 90 && !pose.lost) return true;                                  // the camera swings: tags count, the point stays
         cellBase = cell.base;
         double qx = camF * Math.cos(then[3]) - camL * Math.sin(then[3]), qy = camF * Math.sin(then[3]) + camL * Math.cos(then[3]);
         if (nPts++ == 0) mean = new double[]{then[1], then[2], qx, qy};
         else if (!pose.frozen) learnTrim(then[1], then[2], qx, qy);
         double c = Math.cos(Math.toRadians(trim)), s = Math.sin(Math.toRadians(trim));
         double dx = then[1] + qx * c - qy * s - fx, dy = then[2] + qx * s + qy * c - fy;
-        if (pose.lost && nPts > 3) {                                         // no heading: the CELL shows us where we look
-            double e = Math.atan2(fy - then[2], fx - then[1]) - Math.atan2(qy, qx) - Math.toRadians(trim);
-            e = 0.35 * AngleUnit.normalizeRadians(e);
-            pose.turnBy(e);
-            for (double[] q : past) if (q != null) q[3] += e;
-            return true;
-        }
+        // Pinpoint dead (pose.lost): only the newest picture counts. X or Y stuck: mostly the newest.
         // The CELL stands still: average the pictures. One that is far off moves the point only a little
         double part = cell.fromLowered ? 0.1 : slow ? 0.2 : 0.3, far = Math.max(1, Math.hypot(dx, dy));
-        double k = nPts <= 3 ? 1.0 / nPts : pose.frozen ? 0.6 : Math.min(part, 30 / far);
+        double k = pose.lost ? 1 : nPts <= 3 ? 1.0 / nPts : pose.frozen ? 0.6 : Math.min(part, 30 / far);
         fx += k * dx;
         fy += k * dy;
         haveAim = true;

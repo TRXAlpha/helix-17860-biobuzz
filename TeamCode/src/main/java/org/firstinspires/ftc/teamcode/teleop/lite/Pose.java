@@ -71,9 +71,6 @@ class Pose {
         span = bad = 0;
     }
 
-    /** No heading from the Pinpoint: the camera is the compass. */
-    void turnBy(double a) { head += a; head0 += a; }
-
     /** The turret pivot t seconds from now, if the sticks stay: {x, y, heading, speed x, speed y}. */
     double[] ahead(double t) {
         double v1 = soon(v, goalV, t), turn1 = soon(turn, goalTurn, t), h = head + (turn + turn1) / 2 * t, mid = (head + h) / 2;
