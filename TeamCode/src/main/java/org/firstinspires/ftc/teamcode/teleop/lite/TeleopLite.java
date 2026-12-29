@@ -14,7 +14,7 @@ import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.*;
 
 /*
- * TELEOP LITE, build 25. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
+ * TELEOP LITE, build 26. One file for both alliances (TeleopLiteRed / TeleopLiteBlue). Helpers: Turret (motor + pot), Pose (Pinpoint).
  *
  * HOW IT AIMS, every loop:
  *   1. Camera picture -> center of the RAISED CELL as a point on the field (with the pose from when the picture was taken).
@@ -42,7 +42,7 @@ public abstract class TeleopLite extends OpMode {
     public static double AIM_SIDE_MM = 120;          // on target = the ball passes this close to the middle (the CELL is 510 mm wide)
     public static boolean SOTM = true;               // aim ahead while driving
     public static double TOF_S = 0.25, TOF_S_PER_M = 0.15;       // ball flight time = TOF_S + TOF_S_PER_M x meters. FILM IT
-    public static boolean SWAP_INTAKE_STAGIU = true; // the robot configuration has these two names on each other's motor
+    public static boolean SWAP_INTAKE_STAGIU = false; // true = the robot configuration has these two names on each other's motor
     public static int PIPELINE = 2;                  // Limelight pipeline with the AprilTags
 
     private static final String TRIM_FILE = "turret_trim24.txt", LOG_COLUMNS = "t,dt,volts,lsy,rsx,lt,rt,btn,x,y,head,potRaw,deg,target,rate,err,"
@@ -129,7 +129,7 @@ public abstract class TeleopLite extends OpMode {
 
     private String potNote() {
         return turret.noSignal() ? "NO SIGNAL: wire / port 'potTurela'"
-                : turret.volts < 0.44 || turret.volts > 1.86 ? "OUTSIDE 0.46-1.84 V: pot gear slipped?" : "";
+                : turret.volts < Calib.V_END_MIN - 0.02 || turret.volts > Calib.V_END_MAX + 0.02 ? "OUTSIDE 0.53-2.00 V: pot gear slipped?" : "";
     }
 
     @Override
@@ -137,7 +137,7 @@ public abstract class TeleopLite extends OpMode {
         fw.setOn(true);
         presses();                                   // buttons held from INIT do not count
         clock.reset();
-        MatchLog.NOTE = "build 25 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM + " HUB_GYRO=" + pose.hubNote().split(":")[0].replace(' ', '_')
+        MatchLog.NOTE = "build 26 kPos=" + kPos + " T_DEG_S=" + T_DEG_S + " T_DELAY=" + T_DELAY + " T_FRIC=" + T_FRIC + " SOTM=" + SOTM + " HUB_GYRO=" + pose.hubNote().split(":")[0].replace(' ', '_')
                 + " FRONT=" + Calib.V_FRONT + " RIGHT=" + Calib.V_RIGHT + " BACK=" + Calib.V_BACK;
         log = new MatchLog(red() ? "lite_red" : "lite_blue", LOG_COLUMNS);
     }

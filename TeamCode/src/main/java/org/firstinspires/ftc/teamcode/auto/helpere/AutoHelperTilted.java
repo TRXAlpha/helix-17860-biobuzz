@@ -96,12 +96,12 @@ public class AutoHelperTilted {
     public static double TURRET_LOOKAHEAD_MS = 30;
     public static double TURRET_MAX_POWER = 1;
     public static double VISION_TIMEOUT_MS = 200;
-    public static double V_BACK = 1.597;
-    public static double V_CENTER = 1.1;
-    public static double V_FRONT = 0.727;
+    public static double V_BACK = Calib.V_BACK;
+    public static double V_CENTER = Calib.V_RIGHT;
+    public static double V_FRONT = Calib.V_FRONT;
     public static double V_INIT = 1.597;
-    public static double V_LIMIT_MAX = 1.75;
-    public static double V_LIMIT_MIN = 0.5;
+    public static double V_LIMIT_MAX = Calib.V_LIMIT_MAX;
+    public static double V_LIMIT_MIN = Calib.V_LIMIT_MIN;
     public static double kD = 0.0002;
     public static double kP = 0.006;
     public static double kS = 0.2;

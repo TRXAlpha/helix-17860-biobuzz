@@ -179,11 +179,11 @@ public class AutoHelper {
     public static double TURRET_LOOKAHEAD_MS = 30;
     public static double TURRET_MAX_POWER = 1;
     public static double VISION_TIMEOUT_MS = 200;
-    public static double V_BACK = 1.5;
-    public static double V_CENTER = 1.03;
-    public static double V_FRONT = 0.663;
-    public static double V_LIMIT_MAX = 1.75;
-    public static double V_LIMIT_MIN = 0.5;
+    public static double V_BACK = Calib.V_BACK;
+    public static double V_CENTER = Calib.V_RIGHT;
+    public static double V_FRONT = Calib.V_FRONT;
+    public static double V_LIMIT_MAX = Calib.V_LIMIT_MAX;
+    public static double V_LIMIT_MIN = Calib.V_LIMIT_MIN;
     public static double V_INIT = 1.03;           // turret pot V in INIT: 1.03 = side (V_CENTER), 0.663 = forward
     public static boolean FEED_NEEDS_TAGS = false; // true = feed only while tags are seen live (no odometry-only shots)
     public static double kD = 0.0002;

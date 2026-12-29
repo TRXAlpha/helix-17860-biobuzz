@@ -84,18 +84,18 @@ public class LiteTest {
         } catch (Exception e) { throw new RuntimeException(k, e); }
         System.out.println("=== 1. TRACKING WHILE DRIVING (arc drive, camera on). Mean / max turret error, deg ===");
         TeleopLite.SOTM = false;
-        place(0, -150, 90, 0.727); run(TeleopSafeBlue::new, 9, 2, LiteTest::arc);
+        place(0, -150, 90, 0.750); run(TeleopSafeBlue::new, 9, 2, LiteTest::arc);
         double safeMean = sumErr / n, safeMax = maxErr;
         System.out.printf("   SAFE  mean %.2f  max %.2f%n", safeMean, safeMax);
-        place(0, -150, 90, 0.727); run(TeleopLiteBlue::new, 9, 2, LiteTest::arc);
+        place(0, -150, 90, 0.750); run(TeleopLiteBlue::new, 9, 2, LiteTest::arc);
         System.out.printf("   LITE  mean %.2f  max %.2f%n", sumErr / n, maxErr);
         check("LITE tracks tighter than SAFE while driving", sumErr / n < safeMean);
 
         System.out.println("\n=== 1b. Same, stiff turret (friction 0.3) ===");
-        place(0, -150, 90, 0.727); World.TURRET_FRIC = 0.3; run(TeleopSafeBlue::new, 9, 2, LiteTest::arc);
+        place(0, -150, 90, 0.750); World.TURRET_FRIC = 0.3; run(TeleopSafeBlue::new, 9, 2, LiteTest::arc);
         safeMean = sumErr / n;
         System.out.printf("   SAFE  mean %.2f  max %.2f%n", safeMean, maxErr);
-        place(0, -150, 90, 0.727); World.TURRET_FRIC = 0.3; run(TeleopLiteBlue::new, 9, 2, LiteTest::arc);
+        place(0, -150, 90, 0.750); World.TURRET_FRIC = 0.3; run(TeleopLiteBlue::new, 9, 2, LiteTest::arc);
         System.out.printf("   LITE  mean %.2f  max %.2f%n", sumErr / n, maxErr);
 
         System.out.println("\n=== 1c. SNAP: locked on, then full stick: the robot turns ~60 deg in 0.3 s and stops. Time to within 2 deg and staying ===");
@@ -104,7 +104,7 @@ public class LiteTest {
         double safeSettle = 9;
         for (int k = 0; k < 6; k++) {
             boolean lite = k % 2 == 1, stiff = k == 2 || k == 3, jump = k > 3;
-            place(0, -150, 90 + 20, 0.727); if (stiff) World.TURRET_FRIC = 0.3;
+            place(0, -150, 90 + 20, 0.750); if (stiff) World.TURRET_FRIC = 0.3;
             final double[] settled = {-1}, over = {0}, signAt = {0}, end = {2.3};
             run(lite ? TeleopLiteBlue::new : TeleopSafeBlue::new, 4, 99, t -> {
                 if (jump) { if (t >= 2 && t < 2 + 12 * LOOP - 1e-6) World.h += Math.toRadians(5); end[0] = 2 + 12 * LOOP; }
@@ -122,7 +122,7 @@ public class LiteTest {
         }
 
         System.out.println("\n=== 2. SAFE: pot slips 0.08 V for 2 s, then reads right again. Does SAFE recover? ===");
-        place(0, -150, 90 + 35, 0.727);
+        place(0, -150, 90 + 35, 0.750);
         run(TeleopSafeBlue::new, 15, 12, t -> World.POT_OFFSET = t > 2 && t < 4 ? 0.08 : 0);
         System.out.printf("   SAFE after 11 s of a good pot: SAFETY = %s | aim = %s%n", tl("SAFETY"), tl("Turret aim"));
 
@@ -139,7 +139,7 @@ public class LiteTest {
         System.out.println("\n=== 3. SHOOT WHILE MOVING (auto-fire, arc drive). Ball miss angle at each shot, deg ===");
         for (int k = 0; k < 2; k++) {
             TeleopLite.SOTM = k == 1;
-            place(0, -150, 90, 0.727);
+            place(0, -150, 90, 0.750);
             run(TeleopLiteBlue::new, 9, 2, t -> { World.pad.triangle = t > 0.2 && t < 0.22; arc(t); });
             System.out.printf("   LITE SOTM %-5s shots %2d  miss mean %.2f  max %.2f%n", TeleopLite.SOTM, shots, shots > 0 ? sumMiss / shots : 0, maxMiss);
             if (k == 0) safeMean = sumMiss / Math.max(1, shots);
@@ -147,21 +147,21 @@ public class LiteTest {
         }
         System.out.println("   flight time set 30 % wrong:");
         TeleopLite.TOF_S *= 1.3; TeleopLite.TOF_S_PER_M *= 1.3;
-        place(0, -150, 90, 0.727);
+        place(0, -150, 90, 0.750);
         run(TeleopLiteBlue::new, 9, 2, t -> { World.pad.triangle = t > 0.2 && t < 0.22; arc(t); });
         System.out.printf("   LITE SOTM true  shots %2d  miss mean %.2f  max %.2f%n", shots, shots > 0 ? sumMiss / shots : 0, maxMiss);
         TeleopLite.TOF_S /= 1.3; TeleopLite.TOF_S_PER_M /= 1.3;
 
         System.out.println("\n=== 4. LITE standing still: auto-fire, CELL 35 deg right ===");
         TeleopLite.SOTM = true;
-        place(0, -150, 90 + 35, 0.727);
+        place(0, -150, 90 + 35, 0.750);
         run(TeleopLiteBlue::new, 6, 0, t -> World.pad.triangle = t > 0.2 && t < 0.22);
         System.out.printf("   shots %d, miss max %.2f, screen SHOOT = %s%n", shots, maxMiss, tl("SHOOT"));
         check("standing still: shoots and hits (opening +/-8.5 deg)", shots >= 4 && maxMiss < 4);
 
         System.out.println("\n=== 5. LITE camera blocked after 1.5 s, drive + turn: odometry keeps the aim ===");
         TeleopLite.SOTM = false;
-        place(0, -150, 90, 0.727);
+        place(0, -150, 90, 0.750);
         run(TeleopLiteBlue::new, 6, 4, t -> {
             World.CAMERA_BLOCKED = t > 1.5;
             World.pad.left_stick_y = (float) (t > 1.6 && t < 2.4 ? 0.6 : 0);
@@ -171,7 +171,7 @@ public class LiteTest {
         check("odometry aim holds within 4 deg", maxErr < 4);
 
         System.out.println("\n=== 6. LITE jammed turret: motor must rest, not push full power all the time ===");
-        place(0, -150, 90 + 40, 0.727);
+        place(0, -150, 90 + 40, 0.750);
         final int[] hi = {0}, all = {0};
         run(TeleopLiteBlue::new, 5, 99, t -> {
             World.TURRET_JAMMED = t > 0.5;
@@ -290,7 +290,7 @@ public class LiteTest {
         check("bad frames: target jumps under a quarter of what single pictures give (60)", jumps * 4 < 60);
 
         System.out.println("\n=== 13. ODOMETRY FROZEN while driving: must be shown on the screen ===");
-        place(0, -150, 90, 0.727);
+        place(0, -150, 90, 0.750);
         run(TeleopLiteBlue::new, 5, 99, t -> { World.ODO_FROZEN = t > 2; World.pad.left_stick_y = (float) (t > 1 ? -0.5 : 0); });
         World.pad.left_stick_y = 0;
         System.out.printf("   screen Robot: %s%n", tl("Robot"));
@@ -358,7 +358,7 @@ public class LiteTest {
         // No slam into the 1.84 V hard stop (logs 13:36-13:48: it coasted to 1.83 V).
         for (int k = 0; k < 2; k++) {
             boolean fast = k == 1;
-            place(0, -150, 90, 0.727);
+            place(0, -150, 90, 0.750);
             if (fast) World.TURRET_GAIN = 3.0;
             final double[] top = {0}, onStop = {0}, rejected = {0}; final boolean[] jumped = {false};
             run(TeleopLiteBlue::new, 5, 99, t -> {
@@ -381,7 +381,7 @@ public class LiteTest {
             int blind = 0;
             for (int ph = 0; ph < 5; ph++) {
                 final int kk = k; final double tDie = 3 + 0.07 * ph;
-                place(0, -150, 90 + 35, 0.727);
+                place(0, -150, 90 + 35, 0.750);
                 run(TeleopLiteBlue::new, tDie + 1, tDie + 0.04, t -> {     // shots counted from 2 loops after it dies
                     World.pad.triangle = t > 0.2 && t < 0.22;
                     if (t >= tDie && kk == 1) World.POT_MODE = 2;
@@ -396,7 +396,7 @@ public class LiteTest {
         System.out.println("\n=== 19. PINPOINT BAD READS (logs: X, Y or heading garbage for one loop; here 3 % of loops) ===");
         final double[] clean19 = {0};
         for (int k = 0; k < 2; k++) {
-            place(0, -150, 90 + 20, 0.727);
+            place(0, -150, 90 + 20, 0.750);
             if (k == 1) World.ODO_GLITCH = 0.03;
             final double[] lastP = {0}, kicks = {0};
             run(TeleopLiteBlue::new, 9, 2, t -> {
@@ -430,7 +430,7 @@ public class LiteTest {
         check("good pot: trim back under 5 deg", Math.abs(Double.parseDouble(tl("Turret trim").split(" ")[0])) < 5);
 
         System.out.println("\n=== 21. STARING AT NOTHING (logs: up to 69 s): the CELL point is wrong, no tags in sight ===");
-        place(0, -150, 90 + 20, 0.727);
+        place(0, -150, 90 + 20, 0.750);
         final boolean[] moved = {false};
         run(TeleopLiteBlue::new, 12, 11, t -> { if (t > 2 && !moved[0]) { moved[0] = true; World.HX = 2000; World.HY = -1500; World.ROW = -Math.PI / 2; } });   // CELL now far right, its tags toward us
         World.ROW = 0;
@@ -477,7 +477,7 @@ public class LiteTest {
         }
 
         System.out.println("\n=== 25. CAMERA DIES while aimed: the odometry keeps the aim and R2 still shoots. Dead from the start: FIXED works ===");
-        place(0, -150, 90 + 20, 0.727);
+        place(0, -150, 90 + 20, 0.750);
         run(TeleopLiteBlue::new, 8, 4, t -> { World.CAMERA_DEAD = t > 2; World.pad.right_trigger = t > 3.5 ? 1 : 0; });
         System.out.printf("   dies after 2 s: %d shots in 4 s, worst miss %.2f deg | %s%n", shots, maxMiss, tl("SHOOT"));
         check("camera died: R2 shoots on the odometry aim, under 4 deg", shots > 5 && maxMiss < 4);

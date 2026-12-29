@@ -25,7 +25,7 @@ public class FitTest {
         World.reset();
         for (int j = 0; j < KEYS.length; j++) World.class.getField(KEYS[j]).setDouble(null, MYSTERY[j]);
         World.x = 0; World.y = 0; World.h = Math.toRadians(90); World.HX = 0; World.HY = 1500;
-        World.potV = 0.727;
+        World.potV = 0.750;
         OpMode op = new TeleopLiteBlue();
         op.init();
         for (int i = 0; i < 25; i++) { op.init_loop(); Fit.step(0.02); }

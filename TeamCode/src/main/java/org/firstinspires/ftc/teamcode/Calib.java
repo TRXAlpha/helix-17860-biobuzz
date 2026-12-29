@@ -25,10 +25,10 @@ public class Calib {
     public static double SHOT_SPEED = 1120;             // ticks/s, one fixed speed for every shot
 
     // ---- turret pot volts (README). FRONT, RIGHT, BACK also set the volts -> angle math ----
-    // Defaults = robot_calib.txt and the autos. NOT proven right: the 21 Dec logs show the turret 14-38 deg off these
-    // (pot gear slipped?). Run ROBOT CALIBRATION. TeleopLite learns the rest while driving (TRIM).
-    public static double V_FRONT = 0.727, V_RIGHT = 1.100, V_BACK = 1.597;
-    public static double V_LEFT = 0.520;                // a target only (full 90 deg left is not reachable)
+    // Measured by the team on 29 Dec 2026. New values by hand: change them here AND make POT_SET bigger.
+    public static double V_FRONT = 0.750, V_RIGHT = 1.146, V_BACK = 1.648;
+    public static double V_LEFT = 0.570;                // a target only: as far left as the turret goes (about 43 deg)
+    public static double POT_SET = 20261229;            // a robot_calib.txt with another number has old pot values: those are not loaded
 
     // ---- battery model: volts = Voc - BAT_R * amps ----
     public static double BAT_R = 0.06;                  // ohm, battery + switch + wires
@@ -40,8 +40,9 @@ public class Calib {
     public static double CAM_PITCH_DEG = 25;            // lens up from horizontal
     public static double DIST_SCALE = 1.0;              // multiplies the Limelight range
 
-    // ---- fixed limits (not calibrated, not saved): software stops inside the hard stops (logs: high stop 1.84 V) ----
-    public static final double V_LIMIT_MIN = 0.5, V_LIMIT_MAX = 1.75;
+    // ---- fixed limits (not calibrated, not saved): the turret ends at 0.53 V and 2.00 V, the code stops a little before ----
+    public static final double V_END_MIN = 0.53, V_END_MAX = 2.00;
+    public static final double V_LIMIT_MIN = V_END_MIN + 0.04, V_LIMIT_MAX = V_END_MAX - 0.09;
 
     private static final String FILE = "robot_calib.txt", OLD_FLYWHEEL_FILE = "flywheel.txt";
     public static boolean fromFile = false;             // true = values came from robot_calib.txt
@@ -60,8 +61,10 @@ public class Calib {
             if (text == null || text.trim().isEmpty()) throw new RuntimeException("no file");
             Properties p = new Properties();
             p.load(new StringReader(text));
+            boolean oldPot = Double.parseDouble(p.getProperty("POT_SET", "0").trim()) != POT_SET;
             for (Field f : Calib.class.getFields()) {
                 String v = p.getProperty(f.getName());
+                if (oldPot && (f.getName().startsWith("V_") || f.getName().equals("POT_SET"))) continue;
                 if (saved(f) && v != null) f.setDouble(null, Double.parseDouble(v.trim()));
             }
             return fromFile = true;

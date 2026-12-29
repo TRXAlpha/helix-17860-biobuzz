@@ -18,7 +18,7 @@ public class World {
     // ---- truth ----
     public static double x, y, h, v, omega;                 // robot pose (field), forward speed, yaw rate
     public static double potV = 1.1, potW = 0;              // turret pot volts + V/s
-    public static final double STOP_LO = 0.46, STOP_HI = 1.84;   // turret hard stops, pot volts (logs: it slams at 1.84 V)
+    public static final double STOP_LO = 0.53, STOP_HI = 2.00;   // turret hard stops, pot volts (logs: it slams at 1.84 V)
     public static double fly = 0;                           // flywheel tps
     public static double vbat = 12.6, iTot = 0;
     // ---- params ----
@@ -120,7 +120,7 @@ public class World {
         return potV + POT_OFFSET + rnd.nextGaussian()*POT_NOISE; }
 
     // ---- turret angle model = same pot formula as the code (assumes calibration is right) ----
-    public static double V_FRONT = 0.727, V_CENTER = 1.100, V_BACK = 1.597; public static boolean LATERAL_IS_LEFT = false;
+    public static double V_FRONT = 0.750, V_CENTER = 1.146, V_BACK = 1.648; public static boolean LATERAL_IS_LEFT = false;
     public static double turretDeg(double volts){
         double p = potAngleDeg(volts), pC = potAngleDeg(V_CENTER);
         double old = p <= pC ? (p - pC) / (pC - potAngleDeg(V_BACK)) * 90.0 : (p - pC) / (potAngleDeg(V_FRONT) - pC) * 90.0;
